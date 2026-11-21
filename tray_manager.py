@@ -5,10 +5,13 @@
 from PyQt5.QtWidgets import QSystemTrayIcon, QMenu, QAction, QActionGroup, QApplication
 from PyQt5.QtGui import QIcon, QPixmap, QPainter, QColor
 from PyQt5.QtCore import Qt, QTimer
+import logging
 
 import settings
 from vocabulary_store import VocabularyStore
 from vocabulary_ui import VocabularyWindow
+
+logger = logging.getLogger(__name__)
 
 
 def _create_tray_icon() -> QIcon:
@@ -137,7 +140,16 @@ class TrayManager:
     def toggle_panel(self):
         """快捷键切换可见性; 最小化视为需要恢复,不清空内容。"""
         if QApplication.activeModalWidget() is not None:
+            logger.info("快捷键切换面板: 被模态窗口拦下(%s)",
+                        type(QApplication.activeModalWidget()).__name__)
             return
+        if self._panel is None:
+            logger.info("快捷键切换面板: 首次创建面板")
+        else:
+            action = ("隐藏" if self._panel.isVisible() and not self._panel.isMinimized()
+                      else "显示/带回最前")
+            logger.info("快捷键切换面板: 当前 visible=%s min=%s → %s",
+                        self._panel.isVisible(), self._panel.isMinimized(), action)
         if self._panel is not None and self._panel.isVisible() and not self._panel.isMinimized():
             self._panel.hide()
         else:

@@ -24,7 +24,27 @@ LOG_FILE_NAME = "translate-assistant.log"
 MAX_BYTES = 2 * 1024 * 1024
 BACKUP_COUNT = 3
 
+# 需要跟着 config.DIAG_LOG 调整级别的自研模块。第三方(Qt、urllib3 等)不进这个名单:
+# 它们的 DEBUG 量极大, 会把真正有用的现场淹掉。
+VERBOSE_LOGGERS = ("panel_ui", "global_hotkey", "app", "tray_manager", "selection_monitor")
+
 _configured = False
+
+
+def apply_verbose_loggers() -> None:
+    """按 config.DIAG_LOG 决定自研模块是否走 DEBUG。
+
+    单独抽出来是因为它是幂等的: setup_logging() 可能被重复调用(测试、重启),
+    早退分支也必须重新应用一次, 否则第一次之后改了开关就不生效。
+    """
+    try:
+        import config
+
+        enabled = bool(getattr(config, "DIAG_LOG", False))
+    except Exception:  # config 缺失(被单独拷走测试)时不报错
+        enabled = False
+    for name in VERBOSE_LOGGERS:
+        logging.getLogger(name).setLevel(logging.DEBUG if enabled else logging.NOTSET)
 
 
 def app_root() -> Path:
@@ -49,6 +69,7 @@ def setup_logging(level: int = logging.INFO) -> Path:
     """
     global _configured
     path = log_file()
+    apply_verbose_loggers()  # 幂等: 早退分支也要按当前 DIAG_LOG 重新应用
     if _configured:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)

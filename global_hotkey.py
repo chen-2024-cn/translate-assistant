@@ -4,11 +4,31 @@ from ctypes import wintypes
 from PyQt5.QtCore import QAbstractNativeEventFilter, QObject, pyqtSignal
 import win32con
 import win32gui
+import logging
+
+logger = logging.getLogger(__name__)
 
 _HOTKEY_ID = 0x5411
 _VOCABULARY_HOTKEY_ID = 0x5412
 _MODIFIERS = win32con.MOD_ALT | 0x4000  # MOD_NOREPEAT
 _VIRTUAL_KEY = ord("1")
+
+
+def _foreground_desc() -> str:
+    """按下快捷键那一刻的前台窗口, 只用于日志。
+
+    "Alt+1 没反应"和"Alt+1 有反应但打不了字"是两回事: 前者是快捷键没送达,
+    后者送达了但焦点/前台给了别人。记下这一刻谁在前台, 才能把两者分开。
+    """
+    try:
+        hwnd = win32gui.GetForegroundWindow()
+        if not hwnd:
+            return "None"
+        cls = win32gui.GetClassName(hwnd) or ""
+        title = win32gui.GetWindowText(hwnd) or ""
+        return f"{cls[:32]}「{title[:32]}」"
+    except Exception:
+        return "?"
 
 
 class _HotkeyEventFilter(QAbstractNativeEventFilter):
@@ -20,6 +40,8 @@ class _HotkeyEventFilter(QAbstractNativeEventFilter):
         if bytes(event_type) in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
             msg = wintypes.MSG.from_address(int(message))
             if self.owner.registered and msg.message == win32con.WM_HOTKEY and msg.wParam == self.owner.hotkey_id:
+                logger.info("收到快捷键 %s (WM_HOTKEY id=0x%X), 当时前台=%s",
+                            self.owner.label, self.owner.hotkey_id, _foreground_desc())
                 self.owner.activated.emit()
                 return True, 0
         return False, 0

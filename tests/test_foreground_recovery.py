@@ -113,6 +113,106 @@ class ForegroundRecoveryTests(unittest.TestCase):
         panel = self._panel()
         self.assertEqual(panel.pin_box.focusPolicy(), Qt.NoFocus)
 
+    def test_give_up_after_deadline_is_logged_with_full_scene(self):
+        """1.5s 内没拿到焦点就静默放弃, 是旧代码最难查的一处。
+
+        现象只有"打不了字", 日志里连"我放弃了"都没有。现在放弃必须留一行 WARNING,
+        并且带够现场: 谁占着前台、焦点在哪个控件。
+        """
+        import time
+
+        panel = self._panel()
+        panel.show()
+        # 先让聚焦请求真的"卡住"(前台不属于本窗口), 否则它会立即成功、没有可放弃的请求
+        with patch.object(panel, "_native_is_foreground", return_value=False), \
+                patch.object(panel, "_force_foreground", return_value=False):
+            panel._request_input_focus()
+        self.assertTrue(panel._focus_requested, "前置条件: 此时应仍有一个待完成的聚焦请求")
+        panel._focus_deadline = time.monotonic() - 1  # 模拟 1.5s 已过
+        with self.assertLogs("panel_ui", level="WARNING") as captured:
+            panel._complete_input_focus()
+        text = "\n".join(captured.output)
+        self.assertIn("放弃", text)
+        self.assertIn("fg=", text, "放弃时必须记下当时谁占着前台")
+        self.assertIn("focus=", text, "放弃时必须记下焦点落在哪个控件")
+
+    def test_diag_snapshot_covers_every_field_needed_to_explain_dead_keyboard(self):
+        """快照要能独立回答: 前台是不是我、Qt 信不信、焦点在哪、窗口什么状态。"""
+        panel = self._panel()
+        snapshot = panel._diag()
+        for token in ("panel=0x", "/tid", "fg=0x", "qt_active=",
+                      "visible=", "min=", "topmost=", "focus="):
+            self.assertIn(token, snapshot, f"快照缺少 {token}")
+
+    def test_present_logs_entry_scene_at_info(self):
+        """召回现场必须留下一条 INFO: 用户复现时只需要贴这一段就能定位。"""
+        panel = self._panel()
+        with patch.object(panel, "_native_is_foreground", return_value=True), \
+                patch.object(panel, "_request_input_focus"):
+            with self.assertLogs("panel_ui", level="INFO") as captured:
+                panel.present()
+        self.assertTrue(any("召回面板" in line and "fg=" in line for line in captured.output))
+
+    def test_detach_runs_even_though_pywin32_returns_none_on_success(self):
+        """pywin32 的 AttachThreadInput 成功时返回 None(ctypes 直调返回 1)。
+
+        旧代码写 `attached = bool(attach(...))`, bool(None) 恒为 False, 于是
+        finally 里的 DetachThreadInput 从来没执行过 —— 附加永久悬挂, 本线程的输入
+        状态被绑在别人的输入队列上。这条测试用真实返回值(None)复现那个判断错误。
+        """
+        panel = self._panel()
+        calls = []
+        with patch("panel_ui.win32api.GetCurrentThreadId", return_value=100), \
+                patch("panel_ui.win32process.GetWindowThreadProcessId", return_value=(4242, 0)), \
+                patch("panel_ui.win32gui.GetForegroundWindow", side_effect=[0xDEAD, 0x1234]), \
+                patch.object(panel, "winId", return_value=0x1234), \
+                patch("panel_ui.win32gui.BringWindowToTop"), \
+                patch("panel_ui.win32gui.SetForegroundWindow"), \
+                patch("panel_ui.win32gui.SetActiveWindow"), \
+                patch("panel_ui.win32process.AttachThreadInput",
+                      side_effect=lambda *a: calls.append(a) or None):
+            self.assertTrue(panel._force_foreground())
+        self.assertEqual([c[2] for c in calls], [True, False],
+                         f"必须先附加再解除; 实际调用: {calls}")
+
+    def test_detach_still_runs_when_setting_foreground_raises(self):
+        """抢前台中途抛异常也必须解除附加, 否则异常路径就是泄漏路径。"""
+        panel = self._panel()
+        calls = []
+        with patch("panel_ui.win32api.GetCurrentThreadId", return_value=100), \
+                patch("panel_ui.win32process.GetWindowThreadProcessId", return_value=(4242, 0)), \
+                patch("panel_ui.win32gui.GetForegroundWindow", return_value=0xDEAD), \
+                patch.object(panel, "winId", return_value=0x1234), \
+                patch("panel_ui.win32gui.BringWindowToTop"), \
+                patch("panel_ui.win32gui.SetForegroundWindow", side_effect=RuntimeError("boom")), \
+                patch("panel_ui.win32gui.SetActiveWindow"), \
+                patch("panel_ui.win32process.AttachThreadInput",
+                      side_effect=lambda *a: calls.append(a) or None):
+            self.assertFalse(panel._force_foreground())
+        self.assertIn(False, [c[2] for c in calls], f"异常路径没有解除附加: {calls}")
+
+    def test_attach_failure_does_not_attempt_detach(self):
+        """AttachThreadInput 自己失败(pywin32 抛 error)时不该去解除一个不存在的附加。"""
+        panel = self._panel()
+        calls = []
+
+        def attach(*a):
+            calls.append(a)
+            if a[2]:
+                raise OSError("attach failed")
+            return None
+
+        with patch("panel_ui.win32api.GetCurrentThreadId", return_value=100), \
+                patch("panel_ui.win32process.GetWindowThreadProcessId", return_value=(4242, 0)), \
+                patch("panel_ui.win32gui.GetForegroundWindow", return_value=0xDEAD), \
+                patch.object(panel, "winId", return_value=0x1234), \
+                patch("panel_ui.win32gui.BringWindowToTop"), \
+                patch("panel_ui.win32gui.SetForegroundWindow"), \
+                patch("panel_ui.win32gui.SetActiveWindow"), \
+                patch("panel_ui.win32process.AttachThreadInput", side_effect=attach):
+            self.assertFalse(panel._force_foreground())
+        self.assertEqual([c[2] for c in calls], [True], f"不该在附加失败后解除: {calls}")
+
     def test_input_focus_no_longer_forces_native_child_window(self):
         """SetFocus(input_edit.winId()) 会凭空造出一个原生子窗口, 实测也拿不到原生焦点。"""
         import inspect

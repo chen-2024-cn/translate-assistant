@@ -79,6 +79,16 @@ class LoggingTests(unittest.TestCase):
         logging_setup.install_exception_hooks()
         self.assertIsNotNone(os.sys.excepthook)
 
+    def test_diag_log_flag_controls_debug_level_of_own_modules(self):
+        """DIAG_LOG 打开时, 自研模块(panel_ui 等)走 DEBUG, 每次聚焦重试都留痕;
+        关掉则回落默认级别, 日志保持精简。重复调用 setup_logging 也要生效。"""
+        import config
+
+        logging_setup.setup_logging()
+        expected = logging.DEBUG if getattr(config, "DIAG_LOG", False) else logging.NOTSET
+        for name in ("panel_ui", "global_hotkey"):
+            self.assertEqual(logging.getLogger(name).level, expected, f"{name} 级别不对")
+
 
 if __name__ == "__main__":
     unittest.main()

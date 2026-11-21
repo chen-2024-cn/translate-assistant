@@ -130,6 +130,15 @@ IGNORE_PROCESSES = [
 # 位置 %APPDATA%\TranslateAssistant\debug.log, 超过 200KB 自动清空
 DEBUG_LOG = True
 
+# 详细诊断日志(自研模块走 DEBUG 级别):
+#   True  → panel_ui / global_hotkey / app / tray_manager 的每一次聚焦重试、窗口激活、
+#           快捷键到达都写进 logs/translate-assistant.log(一次召回约 20-40 行)。
+#           用于排查"面板看得见但打不了字"这类偶发、难复现的问题——复现不了的时候,
+#           日志就是唯一的现场。
+#   False → 只写 INFO 以上, 日志保持精简(常规使用)
+# 日志按 2MB 轮转, 长期打开不会撑爆磁盘。
+DIAG_LOG = True
+
 # ============================================================
 # UI 配置
 # ============================================================

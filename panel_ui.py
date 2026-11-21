@@ -51,6 +51,23 @@ def _real_window_backend() -> bool:
     return not QApplication.platformName().startswith("offscreen")
 
 
+# 只给日志用的事件名。QEvent.Type 在不同 PyQt5 版本上 str() 表现不一致,
+# 直接映射成稳定字符串, 免得同一行日志在两个版本里长得不一样。
+_EVENT_NAMES = {
+    QEvent.Show: "Show",
+    QEvent.Hide: "Hide",
+    QEvent.WindowActivate: "WindowActivate",
+    QEvent.WindowDeactivate: "WindowDeactivate",
+    QEvent.WindowStateChange: "WindowStateChange",
+    QEvent.FocusIn: "FocusIn",
+    QEvent.FocusOut: "FocusOut",
+}
+
+
+def _event_name(event_type) -> str:
+    return _EVENT_NAMES.get(event_type, str(int(event_type)))
+
+
 STYLE = """
 QWidget {
     background-color: #1e1e2e;
@@ -116,6 +133,9 @@ class TranslatePanel(QWidget):
         self._focus_requested = False
         self._focus_deadline = 0
         self._focus_select_all = False
+        self._focus_started = 0.0
+        self._focus_attempts = 0
+        self._key_seen = False
         self._focus_timer = QTimer(self)
         self._focus_timer.setInterval(_FOCUS_RETRY_INTERVAL_MS)
         self._focus_timer.timeout.connect(self._complete_input_focus)
@@ -152,6 +172,10 @@ class TranslatePanel(QWidget):
         self.input_edit = QTextEdit()
         self.input_edit.setAcceptRichText(False)
         self.input_edit.setPlaceholderText("在此输入或粘贴要翻译的文本，按 Ctrl+Enter 翻译")
+        # 装事件过滤器只为留证据: 按键真的到达输入框时记一行。
+        # "打不了字"有两种成因——前台没抢到(按键去了别的程序), 和前台抢到了但焦点
+        # 不在输入框。有没有这一行日志, 是区分两者的唯一办法。
+        self.input_edit.installEventFilter(self)
 
         self.result_edit = QTextEdit()
         self.result_edit.setObjectName("ResultEdit")
@@ -224,8 +248,45 @@ class TranslatePanel(QWidget):
         self._done.connect(self._on_done)
         self._failed.connect(self._on_failed)
 
+    def _diag(self) -> str:
+        """一行式现场快照, 只写日志、不参与任何判断。
+
+        排查"面板可见但打不了字"需要的不是某个布尔值, 而是同一时刻的全套现场:
+        谁占着前台(线程 ID 决定是不是同一个输入队列)、Qt 认为激活与否、焦点落在
+        哪个控件、窗口是隐藏/最小化/置顶。缺一项就只能靠猜——这些字段就是为此存在的。
+        任何一项取不到都不能让日志本身炸掉, 否则出问题时反而没有日志。
+        """
+        try:
+            fg = win32gui.GetForegroundWindow()
+        except Exception:
+            fg = 0
+        try:
+            fg_tid = win32process.GetWindowThreadProcessId(fg)[0] if fg else 0
+        except Exception:
+            fg_tid = 0
+        try:
+            hwnd = int(self.winId())
+            tid = win32api.GetCurrentThreadId()
+        except Exception:
+            hwnd = tid = 0
+        widget = QApplication.focusWidget()
+        focus = f"{type(widget).__name__}#{widget.objectName() or '-'}" if widget else "None"
+        pin = getattr(self, "pin_box", None)
+        return (
+            f"panel=0x{hwnd:X}/tid{tid} fg=0x{fg:X}/tid{fg_tid} {_window_desc(fg)} | "
+            f"qt_active={self.isActiveWindow()} visible={self.isVisible()} "
+            f"min={self.isMinimized()} topmost={bool(pin and pin.isChecked())} "
+            f"focus={focus} keys={getattr(self, '_key_seen', False)}"
+        )
+
+    def _focus_elapsed(self) -> float:
+        """本轮聚焦请求已经花了多久(秒), 用于判断是"还没轮到"还是"真的失败了"。"""
+        started = getattr(self, "_focus_started", 0.0)
+        return (time.monotonic() - started) if started else 0.0
+
     def present(self):
         """显示并带到最前; 已经打开时不会重复创建"""
+        logger.info("召回面板: 开始 | %s", self._diag())
         if self.isMinimized():
             self.showNormal()
         else:
@@ -233,11 +294,11 @@ class TranslatePanel(QWidget):
         self.raise_()
         self.activateWindow()
         if not self._native_is_foreground():
-            logger.info("召回面板: 前台是 %s, 尝试抢前台",
-                        _window_desc(win32gui.GetForegroundWindow()))
-            self._force_foreground()
-            logger.info("抢前台后: 前台=%s Qt认为激活=%s",
-                        _window_desc(win32gui.GetForegroundWindow()), self.isActiveWindow())
+            logger.info("召回面板: 前台不属于本窗口, 尝试抢前台 | %s", self._diag())
+            forced = self._force_foreground()
+            logger.info("召回面板: 抢前台结果=%s | %s", forced, self._diag())
+        else:
+            logger.info("召回面板: 已在前台, 只需请求输入焦点")
         self._request_input_focus(select_all=True)
 
     def _native_is_foreground(self) -> bool:
@@ -277,14 +338,24 @@ class TranslatePanel(QWidget):
                     fg_tid = 0
             attached = False
             if fg_tid and fg_tid != my_tid:
-                attached = bool(win32process.AttachThreadInput(fg_tid, my_tid, True))
+                # ⚠️ 不能用返回值判断成败: pywin32 的 AttachThreadInput 成功时返回 None
+                # (ctypes 直调同一 API 返回 1)。上一版写成 attached = bool(...), 于是
+                # 恒为 False, 下面的 DetachThreadInput 从来没执行过 —— 附加永久悬挂,
+                # 本线程的输入状态被绑在别人的输入队列上, 正是"打不了字"的温床。
+                # pywin32 失败会抛 pywintypes.error, 所以"没抛异常"就等于附加成功。
+                win32process.AttachThreadInput(fg_tid, my_tid, True)
+                attached = True
             try:
                 win32gui.BringWindowToTop(hwnd)
                 win32gui.SetForegroundWindow(hwnd)
                 win32gui.SetActiveWindow(hwnd)
             finally:
                 if attached:
-                    win32process.AttachThreadInput(fg_tid, my_tid, False)
+                    # 解除失败不能掩盖上面真正的异常, 也不能让调用方以为抢前台失败
+                    try:
+                        win32process.AttachThreadInput(fg_tid, my_tid, False)
+                    except Exception:
+                        logger.warning("解除 AttachThreadInput 失败", exc_info=True)
             if win32gui.GetForegroundWindow() == hwnd:
                 logger.debug("抢前台成功 (AttachThreadInput attached=%s)", attached)
                 return True
@@ -302,8 +373,10 @@ class TranslatePanel(QWidget):
         """
         self._focus_requested = True
         self._focus_select_all = select_all
-        self._focus_deadline = time.monotonic() + 1.5
+        self._focus_started = time.monotonic()
+        self._focus_deadline = self._focus_started + 1.5
         self._focus_attempts = 0
+        self._key_seen = False
         self._complete_input_focus()
         if self._focus_requested:
             self._focus_timer.start()
@@ -311,16 +384,29 @@ class TranslatePanel(QWidget):
     def _complete_input_focus(self):
         if (not self._focus_requested or not self.isVisible()
                 or time.monotonic() > self._focus_deadline):
+            if self._focus_requested:
+                # 旧代码在这里静默放弃: 用户只看到"打不了字", 日志里连"我放弃了"都没有,
+                # 于是每次复现都只能靠猜。放弃必须是一条 WARNING + 完整现场。
+                logger.warning(
+                    "聚焦请求放弃: 超时或窗口不可见 (尝试 %s 次, 耗时 %.2fs) | %s",
+                    self._focus_attempts, self._focus_elapsed(), self._diag(),
+                )
             self._focus_requested = False
             self._focus_timer.stop()
             return
         if QApplication.activePopupWidget() is not None:
             # 有弹出菜单/对话框时不要抢前台, 等它关闭后的下一次重试
+            logger.debug("聚焦重试暂停: 有弹出控件(%s) | %s",
+                         type(QApplication.activePopupWidget()).__name__, self._diag())
             return
         if not self._native_is_foreground():
             # 还没有拿到前台: 前几次用 AttachThreadInput 主动抢, 之后只轻推
-            self._focus_attempts = getattr(self, "_focus_attempts", 0) + 1
-            if self._focus_attempts <= _FOCUS_FORCE_ATTEMPTS:
+            self._focus_attempts += 1
+            forcing = self._focus_attempts <= _FOCUS_FORCE_ATTEMPTS
+            logger.debug("聚焦重试 #%s (%.2fs): 前台仍不属于本窗口, %s | %s",
+                         self._focus_attempts, self._focus_elapsed(),
+                         "主动抢前台" if forcing else "只轻推 activateWindow", self._diag())
+            if forcing:
                 self.raise_()
                 self.activateWindow()
                 self._force_foreground()
@@ -335,13 +421,12 @@ class TranslatePanel(QWidget):
         if not (win32api.GetAsyncKeyState(win32con.VK_MENU) & 0x8000):
             self._focus_requested = False
             self._focus_timer.stop()
-            logger.debug("输入框已聚焦: active=%s focus=%s",
-                         self.isActiveWindow(),
-                         type(QApplication.focusWidget()).__name__ if QApplication.focusWidget() else None)
+            logger.info("输入框已聚焦 (尝试 %s 次, 耗时 %.2fs) | %s",
+                        self._focus_attempts, self._focus_elapsed(), self._diag())
         elif time.monotonic() > self._focus_deadline:
             self._focus_requested = False
             self._focus_timer.stop()
-            logger.info("输入框已聚焦但 Alt 仍被按住, 停止重试")
+            logger.info("输入框已聚焦但 Alt 仍被按住, 停止重试 | %s", self._diag())
 
     def changeEvent(self, event):
         """从最小化恢复时补一次聚焦请求。"""
@@ -357,15 +442,34 @@ class TranslatePanel(QWidget):
         super().closeEvent(event)
 
     def event(self, event):
-        if event.type() in (QEvent.WindowDeactivate, QEvent.Hide):
+        etype = event.type()
+        if etype in (QEvent.WindowDeactivate, QEvent.Hide):
+            if getattr(self, "_focus_requested", False):
+                # 只在真的中断了待完成的聚集请求时记一行, 避免窗口每次隐藏都刷屏。
+                logger.info("窗口 %s, 中断聚焦请求 | %s", _event_name(etype), self._diag())
             if hasattr(self, "_focus_timer"):
                 self._focus_requested = False
                 self._focus_timer.stop()
-        elif event.type() == QEvent.WindowActivate:
+        elif etype == QEvent.WindowActivate:
+            logger.debug("窗口 %s | %s", _event_name(etype), self._diag())
             if getattr(self, "_focus_requested", False):
                 QTimer.singleShot(0, self._complete_input_focus)
             QTimer.singleShot(0, self._restore_input_focus_on_activate)
         return super().event(event)
+
+    def eventFilter(self, obj, event):
+        """只为留证: 记录用户敲下的第一个键是否真的到达了原文输入框。
+
+        如果日志里"输入框已聚焦"成立、却始终没有这一行, 说明按键被别的程序拿走了
+        (前台没抢到)或输给了输入法——这两种后续修法完全不同。
+        """
+        if obj is self.input_edit and event.type() == QEvent.KeyPress and not self._key_seen:
+            self._key_seen = True
+            logger.info("键盘输入到达原文输入框: key=0x%X focus=%s | %s",
+                        event.key(),
+                        type(QApplication.focusWidget()).__name__,
+                        self._diag())
+        return super().eventFilter(obj, event)
 
     def _restore_input_focus_on_activate(self):
         """窗口被激活后, 若焦点落空或停在"置顶"复选框上, 交还给原文输入框。
@@ -376,7 +480,11 @@ class TranslatePanel(QWidget):
         """
         current = QApplication.focusWidget()
         if current is None or current is self.pin_box:
+            logger.info("窗口激活后焦点需要交还(当前=%s), 指向原文输入框",
+                        type(current).__name__ if current else "None")
             self.input_edit.setFocus(Qt.ActiveWindowFocusReason)
+        else:
+            logger.debug("窗口激活后焦点在 %s, 不抢", type(current).__name__)
 
     def _show_vocabulary(self):
         if self._vocabulary_window is None:
