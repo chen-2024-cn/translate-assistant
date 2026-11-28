@@ -6,6 +6,7 @@ from PyQt5.QtWidgets import (
 )
 
 from vocabulary_entry import english_word, display_entry
+from tts_engine import TTSEngine
 
 import win32gui
 
@@ -71,7 +72,13 @@ class VocabularyWindow(QWidget):
             QPushButton:disabled { color: #6c7086; }
         """)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("我的词库"))
+        title_row = QHBoxLayout()
+        title_row.addWidget(QLabel("我的词库"))
+        hint = QLabel("点击单词即可朗读")
+        hint.setStyleSheet("color: #6c7086; font-size: 15px;")
+        title_row.addWidget(hint)
+        title_row.addStretch()
+        layout.addLayout(title_row)
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("搜索单词或释义")
         layout.addWidget(self.search_edit)
@@ -92,12 +99,19 @@ class VocabularyWindow(QWidget):
         self.status = QLabel("")
         self.status.setWordWrap(True)
         bottom.addWidget(self.status, 1)
+        self.speak_btn = QPushButton("🔊 朗读选中词")
+        self.speak_btn.setEnabled(False)
+        bottom.addWidget(self.speak_btn)
         self.delete_btn = QPushButton("删除选中词条")
         self.delete_btn.setEnabled(False)
         bottom.addWidget(self.delete_btn)
         layout.addLayout(bottom)
         self.search_edit.textChanged.connect(self.refresh)
         self.word_list.currentItemChanged.connect(self._show_detail)
+        # itemClicked 只在鼠标点击时发, 且点已选中项也会发:
+        # 用 currentItemChanged 会把刷新/搜索/键盘移动都变成发声, 用 itemClicked 才能反复听同一个词。
+        self.word_list.itemClicked.connect(self._speak_entry)
+        self.speak_btn.clicked.connect(self._speak_selected)
         self.delete_btn.clicked.connect(self._delete)
         self._store.changed.connect(self.refresh)
 
@@ -144,12 +158,31 @@ class VocabularyWindow(QWidget):
                 self.word_list.setCurrentItem(item)
         if self.word_list.currentItem() is None and words:
             self.word_list.setCurrentRow(0)
+        self.speak_btn.setEnabled(bool(self._entry_word(self.word_list.currentItem())))
         self.status.setText(f"共 {len(words)} 个词条" if words else
                             ("未找到匹配词条" if self.search_edit.text().strip() else
                              "词库为空,翻译单词后点击‘加入词库’"))
 
+    @staticmethod
+    def _entry_word(item) -> str:
+        """取可朗读的英文词头; 旧词条没解析出词头时返回空串。"""
+        if item is None:
+            return ""
+        return (item.data(Qt.UserRole) or {}).get("display_word", "")
+
+    def _speak_entry(self, item):
+        word = self._entry_word(item)
+        if not word:
+            self.status.setText("该词条没有可用的英文词头, 无法朗读")
+            return
+        TTSEngine().speak(word)
+
+    def _speak_selected(self):
+        self._speak_entry(self.word_list.currentItem())
+
     def _show_detail(self, current, previous=None):
         self.delete_btn.setEnabled(current is not None)
+        self.speak_btn.setEnabled(bool(self._entry_word(current)))
         if current is None:
             self.detail_edit.clear()
             return
