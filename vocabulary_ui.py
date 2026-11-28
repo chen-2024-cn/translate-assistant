@@ -1,4 +1,10 @@
-"""词库浏览窗口与复用收藏按钮。只收藏现有翻译结果,不增加网络请求。"""
+"""词库浏览窗口与复用收藏按钮。只收藏现有翻译结果,不增加网络请求。
+
+例外是例句: 打开词条详情时按需向有道词典取一条例句并落库, 每个词最多一次,
+取到之后离线可读。取不到就显示"未找到例句", 不影响单词朗读与删除。
+"""
+import threading
+
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -6,6 +12,7 @@ from PyQt5.QtWidgets import (
 )
 
 from vocabulary_entry import english_word, display_entry
+from translator.example_sentence import lookup_example
 from tts_engine import TTSEngine
 
 import win32gui
@@ -53,9 +60,16 @@ class VocabularySaveButton(QPushButton):
 
 
 class VocabularyWindow(QWidget):
-    def __init__(self, store):
+    # 例句是工作线程取回来的: 用信号回主线程, 保证 set_example / setPlainText 都发生在 GUI 线程
+    example_ready = pyqtSignal(str, object)
+
+    def __init__(self, store, fetcher=None):
         super().__init__(None)
         self._store = store
+        # 取例句的函数可注入, 测试里换成假函数就不会真的联网
+        self._fetcher = fetcher or (lambda word: lookup_example(word))
+        self._pending = set()  # 正在取例句的 word_key
+        self._failed = set()   # 取过但没取到的 word_key, 避免每次刷新都重试
         self.setWindowTitle("翻译助手 - 词库")
         self.resize(880, 600)
         self.setMinimumSize(560, 400)
@@ -74,7 +88,7 @@ class VocabularyWindow(QWidget):
         layout = QVBoxLayout(self)
         title_row = QHBoxLayout()
         title_row.addWidget(QLabel("我的词库"))
-        hint = QLabel("点击单词即可朗读")
+        hint = QLabel("点击单词即可朗读, 例句点按钮朗读")
         hint.setStyleSheet("color: #6c7086; font-size: 15px;")
         title_row.addWidget(hint)
         title_row.addStretch()
@@ -89,9 +103,26 @@ class VocabularyWindow(QWidget):
         self.detail_edit = QTextEdit()
         self.detail_edit.setReadOnly(True)
         self.detail_edit.setPlaceholderText("选择一个单词查看完整词性与释义")
+        # 详情区 = 只读文本 + 一行例句操作按钮。按钮放在窗口里而不是文本里,
+        # 因为 QTextEdit 里的"链接"要处理 anchorClicked, 而朗读必须由用户主动点击触发。
+        detail_box = QWidget()
+        detail_layout = QVBoxLayout(detail_box)
+        detail_layout.setContentsMargins(0, 0, 0, 0)
+        detail_layout.addWidget(self.detail_edit, 1)
+        example_row = QHBoxLayout()
+        self.example_btn = QPushButton("重新获取例句")
+        self.example_btn.setVisible(False)
+        self.example_btn.setToolTip("向有道词典再取一次例句")
+        self.speak_example_btn = QPushButton("🔊 朗读例句")
+        self.speak_example_btn.setEnabled(False)
+        self.speak_example_btn.setToolTip("只朗读例句, 不会自动播放")
+        example_row.addStretch()
+        example_row.addWidget(self.example_btn)
+        example_row.addWidget(self.speak_example_btn)
+        detail_layout.addLayout(example_row)
         splitter = QSplitter(Qt.Horizontal)
         splitter.addWidget(self.word_list)
-        splitter.addWidget(self.detail_edit)
+        splitter.addWidget(detail_box)
         splitter.setSizes([250, 600])
         splitter.setChildrenCollapsible(False)
         layout.addWidget(splitter, 1)
@@ -112,6 +143,9 @@ class VocabularyWindow(QWidget):
         # 用 currentItemChanged 会把刷新/搜索/键盘移动都变成发声, 用 itemClicked 才能反复听同一个词。
         self.word_list.itemClicked.connect(self._speak_entry)
         self.speak_btn.clicked.connect(self._speak_selected)
+        self.example_btn.clicked.connect(self._refetch_example)
+        self.speak_example_btn.clicked.connect(self._speak_example)
+        self.example_ready.connect(self._on_example_ready)
         self.delete_btn.clicked.connect(self._delete)
         self._store.changed.connect(self.refresh)
 
@@ -185,14 +219,110 @@ class VocabularyWindow(QWidget):
         self.speak_btn.setEnabled(bool(self._entry_word(current)))
         if current is None:
             self.detail_edit.clear()
+            self.speak_example_btn.setEnabled(False)
+            self.example_btn.setVisible(False)
             return
         entry = current.data(Qt.UserRole)
+        state = self._example_state(entry)
+        self._render_detail(entry, state)
+
+    def _example_state(self, entry) -> str:
+        """决定详情页例句区的状态, 顺手触发一次后台取例句。返回 ""/"loading"/"failed"。"""
+        word = (entry or {}).get("display_word", "")
+        key = (entry or {}).get("word_key", "")
+        if not word or (entry.get("example") or "").strip():
+            return ""
+        if key in self._pending:
+            return "loading"
+        if key in self._failed:
+            return "failed"
+        # 只有"选中一条没有例句的词"才发请求: 搜索/刷新复用了同一个详情函数,
+        # 所以判断条件放在这里而不是绑在 currentItemChanged 上。
+        self._pending.add(key)
+        self._start_fetch(key, word)
+        return "loading"
+
+    def _render_detail(self, entry, state: str = ""):
         word = entry["display_word"] or "旧词条 (英文词头待确认)"
         extra = f"\n\n旧记录中的英文译词: {entry['meaning']}" if entry["legacy"] else ""
-        self.detail_edit.setPlainText(
-            f"{word}\n\n中文释义:\n{entry['chinese_meaning']}{extra}\n\n"
-            f"来源: {entry['engine']}\n加入时间: {entry['created_at']}"
-        )
+        example = (entry.get("example") or "").strip()
+        lines = [word, "", f"中文释义:\n{entry['chinese_meaning']}{extra}", ""]
+        if example:
+            lines.append(f"例句:\n{example}")
+            if (entry.get("example_translation") or "").strip():
+                lines.append(entry["example_translation"].strip())
+        elif state == "loading":
+            lines.append("例句:\n正在获取…")
+        elif state == "failed":
+            lines.append("例句:\n未找到例句")
+        lines += ["", f"来源: {entry['engine']}", f"加入时间: {entry['created_at']}"]
+        self.detail_edit.setPlainText("\n".join(lines))
+        self.speak_example_btn.setEnabled(bool(example))
+        # 只有英文词头、且还没有例句时, 才给"重新获取"这个出口
+        self.example_btn.setVisible(bool(entry["display_word"]) and not example)
+        self.example_btn.setEnabled(state != "loading")
+
+    def _start_fetch(self, key: str, word: str):
+        threading.Thread(target=self._fetch_example, args=(key, word), daemon=True).start()
+
+    def _fetch_example(self, key: str, word: str):
+        """工作线程: 只发请求, 不碰界面对象。"""
+        try:
+            result = self._fetcher(word)
+        except Exception:
+            result = None
+        try:
+            self.example_ready.emit(key, result)
+        except RuntimeError:
+            pass  # 窗口已销毁, 信号发不出去属于正常收尾
+
+    def _on_example_ready(self, key: str, result):
+        """GUI 线程: 落库 + 只重画当前选中项, 不重建列表。"""
+        self._pending.discard(key)
+        sentence = (result or {}).get("sentence") if isinstance(result, dict) else ""
+        if sentence:
+            try:
+                self._store.set_example(key, sentence, (result or {}).get("translation", ""))
+            except RuntimeError as e:
+                self.status.setText(str(e))
+                return
+        else:
+            self._failed.add(key)
+        current = self.word_list.currentItem()
+        if current is None:
+            return
+        entry = current.data(Qt.UserRole) or {}
+        if entry.get("word_key") != key:
+            return  # 用户已经换到别的词, 这次结果只落库不显示
+        if sentence:
+            entry["example"] = sentence
+            entry["example_translation"] = (result or {}).get("translation", "")
+            self._render_detail(entry)
+        else:
+            self._render_detail(entry, "failed")
+
+    def _refetch_example(self):
+        current = self.word_list.currentItem()
+        if current is None:
+            return
+        entry = current.data(Qt.UserRole)
+        word, key = entry["display_word"], entry["word_key"]
+        if not word or key in self._pending:
+            return
+        self._failed.discard(key)
+        self._pending.add(key)
+        self._render_detail(entry, "loading")
+        self._start_fetch(key, word)
+
+    def _speak_example(self):
+        """例句只在用户点按钮时朗读; 选中/刷新/取回例句都不出声。"""
+        current = self.word_list.currentItem()
+        entry = (current.data(Qt.UserRole) if current is not None else None) or {}
+        text = (entry.get("example") or "").strip()
+        if not text:
+            self.status.setText("该词条还没有例句, 无法朗读")
+            return
+        TTSEngine().speak(text)
 
     def _delete(self):
         current = self.word_list.currentItem()

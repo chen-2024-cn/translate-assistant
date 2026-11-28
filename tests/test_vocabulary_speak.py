@@ -8,7 +8,7 @@ from unittest import mock
 
 from PyQt5.QtWidgets import QApplication
 
-from tests.test_vocabulary import StoreCase
+from tests.test_vocabulary import StoreCase, no_fetch
 from vocabulary_ui import VocabularyWindow
 from panel_ui import TranslatePanel
 
@@ -21,13 +21,14 @@ class LegacyMixin:
     def legacy(self, word, meaning):
         self.store.search()  # 触发建表
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("INSERT INTO vocabulary VALUES (?,?,?,?,?)",
+            db.execute("INSERT INTO vocabulary (word_key, word, meaning, engine, created_at) "
+                       "VALUES (?,?,?,?,?)",
                        (word, word, meaning, "百度", "2026-01-01"))
 
 
 class TestVocabularyClickSpeak(LegacyMixin, StoreCase):
     def window(self):
-        win = VocabularyWindow(self.store)
+        win = VocabularyWindow(self.store, fetcher=no_fetch)
         win.refresh()
         return win
 

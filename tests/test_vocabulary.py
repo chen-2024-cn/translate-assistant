@@ -16,6 +16,11 @@ from popup_ui import TranslatePopup
 _APP = QApplication.instance() or QApplication([])
 
 
+def no_fetch(word):
+    """词库窗口测试用的取例句桩: 一律返回 None, 保证单元测试不联网。"""
+    return None
+
+
 class StoreCase(unittest.TestCase):
     def setUp(self):
         root = Path("artifacts") / "test-temp"
@@ -149,7 +154,7 @@ class TestVocabularyWidgets(StoreCase):
 
     def test_window_search_and_delete_confirmation(self):
         self.store.add("time", "n. 时间")
-        window = VocabularyWindow(self.store)
+        window = VocabularyWindow(self.store, fetcher=no_fetch)
         window.refresh()
         self.assertEqual(window.word_list.count(), 1)
         self.assertIn("n. 时间", window.detail_edit.toPlainText())

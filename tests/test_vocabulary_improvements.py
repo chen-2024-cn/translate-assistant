@@ -3,7 +3,7 @@ from contextlib import closing
 import sqlite3
 from unittest import mock
 from PyQt5.QtCore import QEvent
-from tests.test_vocabulary import StoreCase
+from tests.test_vocabulary import StoreCase, no_fetch
 from vocabulary_entry import english_word
 from vocabulary_ui import VocabularySaveButton, VocabularyWindow
 from panel_ui import TranslatePanel
@@ -36,11 +36,12 @@ class TestEnglishVocabulary(StoreCase):
     def legacy(self, word, meaning):
         self.store.search()  # schema
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("INSERT INTO vocabulary VALUES (?,?,?,?,?)", (word, word, meaning, "百度", "2026-01-01"))
+            db.execute("INSERT INTO vocabulary (word_key, word, meaning, engine, created_at) "
+                       "VALUES (?,?,?,?,?)", (word, word, meaning, "百度", "2026-01-01"))
 
     def test_chinese_legacy_english_label_chinese_detail_and_key(self):
         self.legacy("收获", "harvest; gain; gather in the crops")
-        window = VocabularyWindow(self.store)
+        window = VocabularyWindow(self.store, fetcher=no_fetch)
         window.refresh()
         item = window.word_list.item(0)
         self.assertEqual(item.text(), "harvest")
@@ -54,7 +55,7 @@ class TestEnglishVocabulary(StoreCase):
 
     def test_unresolved_legacy_kept_explicitly(self):
         self.legacy("旧记录", "There is no single translation")
-        window = VocabularyWindow(self.store)
+        window = VocabularyWindow(self.store, fetcher=no_fetch)
         window.refresh()
         self.assertEqual(window.word_list.count(), 0)
         self.assertFalse(window.legacy_box.isHidden())
@@ -67,7 +68,7 @@ class TestEnglishVocabulary(StoreCase):
     def test_english_legacy_duplicate_label_does_not_delete_other(self):
         self.store.add("harvest", "n. 收获")
         self.legacy("收获", "harvest; gain")
-        window = VocabularyWindow(self.store)
+        window = VocabularyWindow(self.store, fetcher=no_fetch)
         window.refresh()
         self.assertEqual(window.word_list.count(), 2)
         window.close()

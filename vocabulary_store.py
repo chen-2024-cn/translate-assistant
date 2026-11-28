@@ -29,19 +29,30 @@ class VocabularyStore(QObject):
                 db.row_factory = sqlite3.Row
                 with db:
                     version = db.execute("PRAGMA user_version").fetchone()[0]
-                    if version not in (0, 1):
+                    if version not in (0, 1, 2):
                         raise RuntimeError("词库版本不兼容,请保留数据并联系维护人员")
                     db.execute("""CREATE TABLE IF NOT EXISTS vocabulary (
                         word_key TEXT PRIMARY KEY,
                         word TEXT NOT NULL,
                         meaning TEXT NOT NULL,
                         engine TEXT NOT NULL,
-                        created_at TEXT NOT NULL
+                        created_at TEXT NOT NULL,
+                        example TEXT NOT NULL DEFAULT '',
+                        example_translation TEXT NOT NULL DEFAULT ''
                     )""")
+                    # v1 -> v2: 加例句两列。必须"先探测再加", 因为老版本建的表里没有这两列,
+                    # 而 CREATE TABLE IF NOT EXISTS 对已存在的表什么也不做。
+                    if version < 2:
+                        columns = {row["name"] for row in db.execute("PRAGMA table_info(vocabulary)")}
+                        if "example" not in columns:
+                            db.execute("ALTER TABLE vocabulary ADD COLUMN example TEXT NOT NULL DEFAULT ''")
+                        if "example_translation" not in columns:
+                            db.execute("ALTER TABLE vocabulary ADD COLUMN "
+                                       "example_translation TEXT NOT NULL DEFAULT ''")
+                        db.execute("PRAGMA user_version = 2")
                     # 校验已有表结构,不覆盖或清空不兼容数据。
-                    db.execute("SELECT word_key, word, meaning, engine, created_at FROM vocabulary LIMIT 0")
-                    if version == 0:
-                        db.execute("PRAGMA user_version = 1")
+                    db.execute("SELECT word_key, word, meaning, engine, created_at, "
+                               "example, example_translation FROM vocabulary LIMIT 0")
                     yield db
         except (sqlite3.Error, OSError) as e:
             raise RuntimeError(f"词库读写失败: {e}") from e
@@ -65,6 +76,7 @@ class VocabularyStore(QObject):
                 self._cache[word.casefold()] = {
                     "word_key": word.casefold(), "word": word, "meaning": meaning,
                     "engine": engine, "created_at": created_at,
+                    "example": "", "example_translation": "",
                 }
             self.changed.emit()
         return added
@@ -90,7 +102,8 @@ class VocabularyStore(QObject):
         """
         with self._connection() as db:
             rows = db.execute(
-                "SELECT word_key, word, meaning, engine, created_at FROM vocabulary"
+                "SELECT word_key, word, meaning, engine, created_at, example, example_translation "
+                "FROM vocabulary"
             ).fetchall()
         self._cache = {row["word_key"]: dict(row) for row in rows}
         return self._cache
@@ -133,6 +146,26 @@ class VocabularyStore(QObject):
         hits = [row for key, row in cache.items() if key.startswith(prefix)]
         hits.sort(key=lambda row: (len(row["word"]), row["word"].casefold()))
         return [dict(row) for row in hits[:limit]]
+
+    def set_example(self, word_key: str, sentence: str, translation: str = "") -> bool:
+        """写入/刷新一条例句。返回是否命中该词条。
+
+        为什么不 emit changed: 例句是详情页的局部补充, 广播出去会让词库窗口整表刷新、
+        重建 QListWidget 并重置选中项 —— 用户正在看这条词, 却被刷新打断。
+        调用方(词库窗口)自己重画当前详情即可。
+        """
+        sentence, translation = (sentence or "").strip(), (translation or "").strip()
+        with self._connection() as db:
+            updated = db.execute(
+                "UPDATE vocabulary SET example = ?, example_translation = ? WHERE word_key = ?",
+                (sentence, translation, word_key),
+            ).rowcount == 1
+        if updated and self._cache is not None:
+            row = self._cache.get(word_key)
+            if row is not None:
+                row["example"] = sentence
+                row["example_translation"] = translation
+        return updated
 
     def remove(self, word_key: str) -> bool:
         with self._connection() as db:
