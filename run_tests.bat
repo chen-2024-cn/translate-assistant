@@ -1,6 +1,10 @@
 @echo off
 setlocal
 chcp 65001 >nul
+rem 与 CI 对齐: Windows 默认代码页是 cp1252/936, 不钉住时 print 非 ASCII 会抛
+rem UnicodeEncodeError。PYTHONUTF8 同时管 open() 的默认编码。
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 cd /d "%~dp0"
 call scripts\python_env.bat
 if errorlevel 1 goto fail

@@ -12,6 +12,13 @@ jobs:
   tests:
     name: Source Python ${{ matrix.python }}
     runs-on: windows-latest
+    # 显式钉住 stdio 与文件默认编码: windows-latest 默认代码页是 cp1252,
+    # 不写这两行时, 任何往 stdout 写非 ASCII 的 print 都会抛 UnicodeEncodeError
+    # (2026-11-28 的 5 个 job 就是这样全红的)。UTF-8 模式同时覆盖 open() 的默认编码,
+    # 让 CI 与本地 PYTHONUTF8=1 的口径一致。
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +41,10 @@ jobs:
         run: python -m pip check
       - name: Check source release configuration
         run: python scripts/check_release.py
+      - name: Verify stdio encoding is UTF-8
+        # 这行是探针: 若有人删掉上面的 env, 这里会立刻以 UnicodeEncodeError 变红,
+        # 而不是等到某个测试恰好 print 了中文才在半夜暴露。
+        run: python -c "print('stdio utf-8 ok 中文 ✔ 探针通过')"
       - name: Run mocked-network regression tests
         env:
           QT_QPA_PLATFORM: offscreen
@@ -46,6 +57,9 @@ jobs:
   pinned:
     name: Pinned build baseline Python 3.14
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
