@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 FIELDS = {'appid', 'secret_key', 'app_key', 'app_secret'}
-PRIVATE_PARTS = {'.git', '.venv', '.claude', 'artifacts', 'build', 'dist', '__pycache__'}
+PRIVATE_PARTS = {'.git', '.venv', '.venv-build', '.claude', 'artifacts', 'build', 'dist', '__pycache__'}
 
 
 def config_errors(path):

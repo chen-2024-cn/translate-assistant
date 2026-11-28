@@ -12,13 +12,22 @@ root = fso.GetParentFolderName(WScript.ScriptFullName)
 pyw = root & "\.venv\Scripts\pythonw.exe"
 py = root & "\.venv\Scripts\python.exe"
 
-If fso.FileExists(pyw) Then
+' run.bat may pass an explicit interpreter (e.g. a fallback venv outside the
+' project tree when security software blocks writing DLLs here).
+If WScript.Arguments.Count > 0 Then
+    target = WScript.Arguments(0)
+ElseIf fso.FileExists(pyw) Then
     target = pyw
 ElseIf fso.FileExists(py) Then
     target = py
 Else
     MsgBox "No Python interpreter found in .venv" & vbCrLf & _
            "Create it first: py -3.14 -m venv .venv", 16, "TranslateAssistant"
+    WScript.Quit 1
+End If
+
+If Not fso.FileExists(target) Then
+    MsgBox "Interpreter not found: " & target, 16, "TranslateAssistant"
     WScript.Quit 1
 End If
 

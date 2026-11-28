@@ -52,7 +52,11 @@
 
 源码兼容验证目标为 **标准 CPython 3.11～3.15、Windows x64**（不是 ARM、32 位或自由线程版）。建议普通用户选择稳定的 Python 3.14；3.15 请使用对应标准发行版，并以本仓库 CI 结果为准。
 
-先检查本机版本，再明确选择创建虚拟环境的解释器。下面以 Python 3.14 为例；若使用 3.15，把 `py -3.14` 改成 `py -3.15`：
+**双击 `run.bat` 一步完成。** 首次运行会自动依次：列出本机解释器（`py -0p`）→ 用 3.14 建 `.venv` → 装 `requirements.txt` → 校验解释器版本与架构 → 跑 Qt 启动诊断 → 仅在尚未配置时引导设置百度凭证 → 无控制台启动程序。之后每次双击直接启动；脚本是幂等的，依赖已装好就跳过下载。
+
+其他入口：`run.bat --setup` 只装环境不启动；`run.bat --credentials` 只重配凭证；`run.bat --diagnose` 只跑 Qt 诊断；`run.bat --console` 前台运行（调试用）。
+
+脚本内部对应的手动命令（排查问题时可以逐步照跑，顺序与脚本一致）：
 
 ```powershell
 py -0p
@@ -67,7 +71,9 @@ powershell -ExecutionPolicy Bypass -File scripts\set_credentials.ps1
 
 已有 `.venv` 的 Python 版本不会因系统升级而改变。切换版本需关闭使用它的进程，并先把旧 `.venv` 重命名备份（确认备份目录不存在），再创建新环境；不要从另一台电脑复制虚拟环境。
 
-配置后重新打开终端/应用。双击 `run.bat` 通过项目 `.venv` 无控制台启动；调试可运行：
+> ⚠️ 若脚本报 `Permission denied: ...\PyQt5\Qt5\bin\d3dcompiler_47.dll`，是终端安全软件按 DLL 文件名拦截写入（`d3dcompiler_47.dll`、`version.dll`、`winmm.dll` 是常见的 DLL 劫持目标），与依赖版本无关。`run.bat` / `build.bat` 会自动把虚拟环境降级到 `%TEMP%\TranslateAssistant\venv`（构建为 `...\build-env`）并继续；也可以提前清掉半成品 `.venv` 让它重新走一遍。`%TEMP%` 被系统清理后再双击一次即可恢复，不需要手工装依赖。
+
+配置后重新打开终端/应用。双击 `run.bat` 通过项目 `.venv`（或降级环境）无控制台启动；调试可运行：
 
 ```powershell
 .\.venv\Scripts\python.exe main.py
@@ -259,14 +265,24 @@ elif config.TRANSLATOR == "myservice":
 
 ## 📦 打包为 .exe
 
-发布构建继续固定为 **标准 Python 3.14 x64**，与多版本源码安装分开。先确保当前项目 `.venv` 用 `py -3.14 -m venv .venv` 创建；若现有环境是3.15，应先备份并新建3.14构建环境，再安装下面的固定依赖。不要在源码环境中盲目降级已安装的依赖。
+发布构建继续固定为 **标准 Python 3.14 x64**，与多版本源码安装分开。
+
+**双击 `build.bat` 一步完成。** 首次运行会自动：用 `py -3.14` 创建专用构建环境 `.venv-build` → 下载并安装 `requirements-build.lock.txt`（即 `requirements.lock.txt` 固定基线 + PyInstaller 等打包依赖）→ 跑 `check_release.py` → 跑全部回归用例 → 用 `TranslateAssistant.spec` 打包 → 校验产物。依赖装过之后再次双击不会重复下载。
+
+手动等价命令（与脚本一致）：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.lock.txt
-.\build.bat
+py -3.14 -m venv .venv-build
+.\.venv-build\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-build.lock.txt
+.\.venv-build\Scripts\python.exe scripts\check_release.py
+.\.venv-build\Scripts\python.exe -m PyInstaller --clean --noconfirm TranslateAssistant.spec
 ```
 
-`build.bat` 会先运行回归测试，再调用唯一打包配置 `TranslateAssistant.spec`；失败时返回非零退出码。输出 `dist/TranslateAssistant.exe`，不内置 API 凭证，许可证资料一同打包。构建需在 Windows x64 上进行，不在 Linux/macOS 直接生成 Windows 版。
+> 为什么构建环境不再复用 `.venv`：`requirements.lock.txt` 把 `PyQt5_sip` 钉在 `12.19.0`，而源码用的 `requirements.txt` 要求 `>=12.20.1`（3.15 需要预编译 wheel）。装进同一个环境会互相覆盖，打包产物就不再等于固定基线。两个环境互不干扰，都可以删掉重建。
+>
+> 想换构建环境位置（例如项目盘被安全软件限制）：设置 `TA_BUILD_ENV=<目录>` 再双击。默认情况下若项目目录内写 DLL 被拦截，脚本会自动降级到 `%TEMP%\TranslateAssistant\build-env` 并打印原因。
+
+`build.bat` 失败时返回非零退出码。输出 `dist\TranslateAssistant.exe`（约 44 MB），不内置 API 凭证，许可证资料一同打包。构建需在 Windows x64 上进行，不在 Linux/macOS 直接生成 Windows 版。
 
 ### 在另一台电脑使用
 
@@ -283,7 +299,7 @@ elif config.TRANSLATOR == "myservice":
 
 GitHub Actions 分别对 Python **3.11、3.12、3.13、3.14、3.15** 安装二进制依赖、检查依赖一致性、运行回归测试并实际启动 Qt Windows 诊断窗口；另保留3.14固定构建基线测试。每次更新后的通过情况请查看 [Actions](https://github.com/chen-2024-cn/translate-assistant/actions)，不能把“有兼容wheel”当作“全部功能已验证”。
 
-Qt启动修复后已有113个回归用例，截至“Enter翻译／词库即时释义／词库缓存”这轮交互改造共 **214** 个（`run_tests.bat` 口径，全绿）；多版本检查会增加解释器检查用例。Alt+2真实窗口开关已验证；Alt+1完整实际按键验收曾被旧实例占用阻塞，仍需在没有冲突的环境验证。跨版本CI不覆盖所有真实鼠标取词、输入法、SAPI朗读与热键行为；另一台干净电脑的整机验收仍须补做。
+Qt启动修复后已有113个回归用例，截至“词库例句／例句排序／CI 编码口径”这轮共 **242** 个（`run_tests.bat` 口径，全绿；CI 在 3.11–3.15 与 3.14 固定基线上各跑一遍，每个 job 都是 `Ran 242 tests`）。新增覆盖包括：例句解析与打分排序、词库表 v1→v2 迁移、`set_example` 不触发整表刷新、例句只在点击时朗读；另有一条 CI 探针用例外的 stdio 编码检查。Alt+2真实窗口开关已验证；Alt+1完整实际按键验收曾被旧实例占用阻塞，仍需在没有冲突的环境验证。跨版本CI不覆盖所有真实鼠标取词、输入法、SAPI朗读与热键行为；另一台干净电脑的整机验收仍须补做。
 
 ---
 
