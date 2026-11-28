@@ -12,14 +12,14 @@ import win32process
 
 import pyperclip
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QEvent
-from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTextEdit,
-    QSplitter, QCheckBox, QShortcut, QApplication,
+    QSplitter, QCheckBox, QApplication,
 )
 
 import config
 from tts_engine import TTSEngine
+from vocabulary_entry import english_word
 from vocabulary_store import VocabularyStore
 from vocabulary_ui import VocabularySaveButton, VocabularyWindow
 
@@ -31,6 +31,9 @@ logger = logging.getLogger(__name__)
 _FOCUS_FORCE_ATTEMPTS = 3
 # 聚焦重试间隔(ms)。窗口激活是异步的, 15ms 太密, 60ms 内可完成十几次检查。
 _FOCUS_RETRY_INTERVAL_MS = 60
+# 边打字边查词库的防抖间隔(ms)。敲键期间不查, 停顿 180ms 才查一次:
+# 一次 SQLite 查询只有几毫秒, 但每键一次会让"输入法上屏"这一类突发输入反复开库。
+_DYNAMIC_LOOKUP_DELAY_MS = 180
 
 
 def _window_desc(hwnd) -> str:
@@ -136,10 +139,24 @@ class TranslatePanel(QWidget):
         self._focus_started = 0.0
         self._focus_attempts = 0
         self._key_seen = False
+        # 输入法是否正在组字(preedit 非空)。组字中的回车是"上屏", 不能当翻译。
+        self._ime_composing = False
+        # 状态栏当前那行字是不是 _dynamic_lookup 写的(决定能不能被下一次打字撤掉)
+        self._dynamic_status = False
         self._focus_timer = QTimer(self)
         self._focus_timer.setInterval(_FOCUS_RETRY_INTERVAL_MS)
         self._focus_timer.timeout.connect(self._complete_input_focus)
+        # 动态查词: 单次触发 + 每次输入重启, 就是防抖(debounce)最省事的实现。
+        self._dynamic_timer = QTimer(self)
+        self._dynamic_timer.setSingleShot(True)
+        self._dynamic_timer.setInterval(_DYNAMIC_LOOKUP_DELAY_MS)
+        self._dynamic_timer.timeout.connect(self._dynamic_lookup)
         self._vocabulary = vocabulary if vocabulary is not None else VocabularyStore()
+        # 词库变动(收藏/删除)后立刻对齐面板: 否则用户刚在词库窗口收藏了 world,
+        # 面板还挂着"词库中没有 world", 要再敲一个字才刷新 —— 这是本次交互改造的必然缺口,
+        # 因为释义只在"敲键"时被查, 而收藏不是敲键。
+        self._vocabulary.changed.connect(self._on_vocabulary_changed)
+
         self._vocabulary_window = None
         self._open_vocabulary = on_open_vocabulary or self._show_vocabulary
 
@@ -171,7 +188,7 @@ class TranslatePanel(QWidget):
 
         self.input_edit = QTextEdit()
         self.input_edit.setAcceptRichText(False)
-        self.input_edit.setPlaceholderText("在此输入或粘贴要翻译的文本，按 Ctrl+Enter 翻译")
+        self.input_edit.setPlaceholderText("在此输入或粘贴要翻译的文本，按 Enter 翻译，Ctrl+Enter 换行")
         # 装事件过滤器只为留证据: 按键真的到达输入框时记一行。
         # "打不了字"有两种成因——前台没抢到(按键去了别的程序), 和前台抢到了但焦点
         # 不在输入框。有没有这一行日志, 是区分两者的唯一办法。
@@ -221,7 +238,7 @@ class TranslatePanel(QWidget):
         layout.addWidget(splitter, 1)
 
         buttons = QHBoxLayout()
-        self.translate_btn = QPushButton("翻译  (Ctrl+Enter)")
+        self.translate_btn = QPushButton("翻译  (Enter)")
         self.translate_btn.setCursor(Qt.PointingHandCursor)
         self.translate_btn.clicked.connect(self._translate)
         clear_btn = QPushButton("清空")
@@ -241,9 +258,9 @@ class TranslatePanel(QWidget):
         self.status.setStyleSheet("color: #6c7086; font-size: 15px;")
         layout.addWidget(self.status)
 
-        for key in ("Ctrl+Return", "Ctrl+Enter"):
-            QShortcut(QKeySequence(key), self, activated=self._translate)
-
+        # ⚠️ 这里不能再用 QShortcut("Ctrl+Enter") 翻译: 用户要求回车翻译、Ctrl+Enter 换行,
+        # 快捷键会把 Ctrl+Enter 抢走, 换行永远插不进去。回车语义统一由
+        # _handle_enter_key() 在输入框的事件过滤器里判定。
         self.save_word_btn.feedback.connect(self.status.setText)
         self._done.connect(self._on_done)
         self._failed.connect(self._on_failed)
@@ -458,18 +475,53 @@ class TranslatePanel(QWidget):
         return super().event(event)
 
     def eventFilter(self, obj, event):
-        """只为留证: 记录用户敲下的第一个键是否真的到达了原文输入框。
+        """原文输入框的事件过滤器, 干三件事:
 
-        如果日志里"输入框已聚焦"成立、却始终没有这一行, 说明按键被别的程序拿走了
-        (前台没抢到)或输给了输入法——这两种后续修法完全不同。
+        1. 留证: 记录用户敲下的第一个键是否真的到达了输入框。如果日志里"输入框已聚焦"
+           成立、却始终没有这一行, 说明按键被别的程序拿走了(前台没抢到)或输给了输入法。
+        2. 跟踪输入法组字状态: 组字中的回车属于输入法(上屏), 不是翻译。
+        3. 接管回车语义: Enter 翻译, Ctrl+Enter 换行。
         """
-        if obj is self.input_edit and event.type() == QEvent.KeyPress and not self._key_seen:
-            self._key_seen = True
-            logger.info("键盘输入到达原文输入框: key=0x%X focus=%s | %s",
-                        event.key(),
-                        type(QApplication.focusWidget()).__name__,
-                        self._diag())
+        if obj is self.input_edit:
+            etype = event.type()
+            if etype == QEvent.InputMethod:
+                # preedit 非空 = 正在拼写; 收到空 preedit 的提交事件 = 上屏结束。
+                self._ime_composing = bool(event.preeditString())
+            elif etype == QEvent.KeyPress:
+                if not self._key_seen:
+                    self._key_seen = True
+                    logger.info("键盘输入到达原文输入框: key=0x%X focus=%s | %s",
+                                event.key(),
+                                type(QApplication.focusWidget()).__name__,
+                                self._diag())
+                if self._handle_enter_key(event):
+                    return True
         return super().eventFilter(obj, event)
+
+    def _handle_enter_key(self, event) -> bool:
+        """回车语义: Enter=翻译, Ctrl+Enter=换行(旧版正好相反)。返回 True 表示已消费。
+
+        为什么换行自己插、不交给 QTextEdit 默认行为: Qt 的 Return 分支只看 Shift,
+        Ctrl+Return 落到哪个分支随版本而变。用户要的行为不该由框架版本决定,
+        所以这里显式判定修饰键, 只把"确定不需要管"的组合放回去。
+        """
+        if event.key() not in (Qt.Key_Return, Qt.Key_Enter):
+            return False
+        if self._ime_composing:
+            return False        # 输入法正在选词, 这次回车归它(否则会把半截拼音当正文翻译)
+        if event.modifiers() & (Qt.AltModifier | Qt.MetaModifier):
+            return False        # Alt/Meta+回车不是我们的语义, 原样放给系统
+        if event.modifiers() & Qt.ShiftModifier:
+            return False        # Shift+Enter 保留 QTextEdit 的软换行(段内换行)
+        if event.modifiers() & Qt.ControlModifier:
+            self.input_edit.textCursor().insertText("\n")
+            return True
+        if not self.input_edit.toPlainText().strip():
+            return False        # 空文本回车保留默认换行, 别让用户觉得键盘坏了
+        if self._busy:
+            return True         # 翻译中: 既叠不出第二个请求, 也不许往正文里塞换行
+        self._translate()
+        return True
 
     def _restore_input_focus_on_activate(self):
         """窗口被激活后, 若焦点落空或停在"置顶"复选框上, 交还给原文输入框。
@@ -495,6 +547,62 @@ class TranslatePanel(QWidget):
         self._revision += 1
         self.save_word_btn.clear_result()
         self.result_edit.clear()
+        if hasattr(self, "_dynamic_timer"):
+            self._dynamic_timer.start()   # 重启防抖: 连续敲键只在停顿时查一次词库
+
+    def _on_vocabulary_changed(self):
+        """词库变了(收藏/删除) → 重查一次当前输入。
+
+        只在"结果区现在挂的本来就是自动查词写的"时才动手: `_dynamic_status` 为 False
+        意味着结果区是联网翻译或错误提示, 那是用户按 Enter 显式要的内容,
+        不能被一次收藏动作悄悄换成本地释义。
+        """
+        if self._busy or not self._dynamic_status:
+            return
+        self._dynamic_lookup()
+
+    def _dynamic_lookup(self):
+        """边打字边查词库: 输入正好是一个单词且词库里收藏过, 直接把释义显示出来。
+
+        只读本地 SQLite(已加内存缓存), 不发任何网络请求 —— 这是"只看词库中有的单词"
+        的字面含义: 词库里没有的词, 动态阶段什么都不做, 等用户按 Enter 才走联网翻译。
+        词库查询失败只记日志, 不能打断打字(异常在 _connection 里已包成 RuntimeError)。
+        """
+        if self._busy:
+            # 翻译中: 结果区和状态栏归翻译流程。防抖定时器可能在按 Enter 之后才到点,
+            # 这一行就是拦住那个时间窗的。
+            return
+        text = self.input_edit.toPlainText().strip()
+        # 用 english_word 而不是 is_single_word: 前者会先削掉选区/粘贴带来的边缘标点
+        # ("hello!" → "hello"), 后者对 ^[A-Za-z][A-Za-z'-]*$ 严格匹配, 带感叹号就放弃。
+        # 两者都拒绝内部含空格的内容, 所以句子不会被误当成单词。
+        word = english_word(text)
+        if not word:
+            # 继续往下打字(单词变句子)时, 上一条"词库中没有…"的提示已经过时, 必须撤掉,
+            # 否则用户会以为程序还在盯着那个词。只清"本方法自己写的那条", 不碰翻译结果。
+            if self._dynamic_status:
+                self._dynamic_status = False
+                self.status.setText("")
+                self.result_edit.clear()
+            return                      # 句子/多词/中文: 动态阶段不猜
+        try:
+            entry = self._vocabulary.lookup(word)
+        except RuntimeError as e:
+            logger.warning("词库动态查询失败: %s", e)
+            return
+        if entry is None:
+            # 词被删掉/从没收藏过时, 上一次写进结果区的释义必须一起撤掉:
+            # 打字路径有 _input_changed 兜着, 而"删除词条"这条路径没有敲键, 只能在这儿清。
+            if self._dynamic_status:
+                self.result_edit.clear()
+            self._dynamic_status = True
+            self.status.setStyleSheet("color: #6c7086; font-size: 15px;")
+            self.status.setText(f"词库中没有 “{word}”，按 Enter 联网翻译")
+            return
+        self._dynamic_status = True
+        self.result_edit.setPlainText(entry["meaning"])
+        self.status.setStyleSheet("color: #6c7086; font-size: 15px;")
+        self.status.setText(f"📖 词库释义 · 本地 · {entry['word']}")
 
     def _on_pin(self, on: bool):
         """置顶开关。
@@ -540,6 +648,7 @@ class TranslatePanel(QWidget):
 
     def _clear(self):
         self._revision += 1
+        self._dynamic_status = False
         self.save_word_btn.clear_result()
         self.input_edit.clear()
         self.result_edit.clear()
@@ -580,6 +689,7 @@ class TranslatePanel(QWidget):
             note = f"（原文过长，只翻译了前 {config.MAX_TEXT_LENGTH} 个字符）"
 
         self._busy = True
+        self._dynamic_status = False     # 状态栏接下来归翻译流程, 打字不再清它
         self.translate_btn.setEnabled(False)
         self.translate_btn.setText("翻译中...")
         self.status.setStyleSheet("color: #6c7086; font-size: 15px;")
@@ -603,7 +713,7 @@ class TranslatePanel(QWidget):
     def _finish(self):
         self._busy = False
         self.translate_btn.setEnabled(True)
-        self.translate_btn.setText("翻译  (Ctrl+Enter)")
+        self.translate_btn.setText("翻译  (Enter)")
 
     def _on_done(self, original: str, translated: str, engine: str, revision: int):
         self._finish()
