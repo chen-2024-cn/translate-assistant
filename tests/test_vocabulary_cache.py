@@ -157,8 +157,8 @@ class PerfTests(_StoreCase):
             self.store.lookup(probe)
         hit_ms = (time.perf_counter() - start) * 1000 / 1000
 
-        print(f"\n[perf] 2000 条词库: 首次加载 {load_ms:.2f} ms, "
-              f"缓存命中平均 {hit_ms * 1000:.1f} µs")
+        print(f"\n[perf] 2000 rows: first load {load_ms:.2f} ms, "
+              f"cached hit {hit_ms * 1000:.1f} us")
         self.assertGreater(len(self.store.candidates("word")), 0)
         self.assertLess(hit_ms, 0.5, "缓存命中不该超过 0.5ms")
 
