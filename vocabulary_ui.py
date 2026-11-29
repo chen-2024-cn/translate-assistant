@@ -297,6 +297,9 @@ class VocabularyWindow(QWidget):
         if sentence:
             entry["example"] = sentence
             entry["example_translation"] = (result or {}).get("translation", "")
+            # data() 返回副本: 不 setData 写回, item 里存的 example 永远是空串,
+            # _speak_example 读到空字符串会直接 return, 表现为"点了没声音"。
+            current.setData(Qt.UserRole, entry)
             self._render_detail(entry)
         else:
             self._render_detail(entry, "failed")

@@ -104,6 +104,17 @@ class TestVocabularyClickSpeak(LegacyMixin, StoreCase):
         self.assertFalse(win.speak_btn.isEnabled())
         win.close()
 
+    def test_speak_example_after_fetch_speaks(self):
+        """例句刚取回后点"朗读例句"必须发声: 回归 data() 返回副本、改副本不写回 item 的 bug。"""
+        self.store.add("time", "n. 时间")
+        win = self.window()
+        win._on_example_ready("time", {"sentence": "Time flies.", "translation": "时光飞逝。"})
+        with mock.patch("vocabulary_ui.TTSEngine") as tts:
+            win.speak_example_btn.click()
+        self.assertEqual([c.args[0] for c in tts.return_value.speak.call_args_list],
+                         ["Time flies."])
+        win.close()
+
 
 class TestPanelSpeakKept(StoreCase):
     def test_panel_speak_buttons_still_work(self):

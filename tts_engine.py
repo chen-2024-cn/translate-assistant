@@ -16,7 +16,6 @@ logger = logging.getLogger(__name__)
 _SVSF_ASYNC = 1  # 立即返回, 后台播
 _SVSF_PURGE = 2  # 先清空待播队列
 _SRSE_DONE = 1  # SpVoice.Status.RunningState 的"已播完"
-_SPEAK_TIMEOUT = 60  # 单条朗读最长等待秒数; 引擎未就绪时 RunningState 可能卡在 0 到不了 1
 
 
 class TTSEngine:
@@ -49,10 +48,6 @@ class TTSEngine:
                 voice = win32com.client.Dispatch("SAPI.SpVoice")
                 voice.Rate = int(-2 + (config.TTS_RATE - 1.0) * 6)
                 voice.Volume = int(config.TTS_VOLUME * 100)
-                # 预热: SAPI 语音引擎是惰性加载的, 首次异步 Speak 会把文本丢给还没
-                # 就绪的引擎而被静默丢弃(不报错、不重试、RunningState 卡在 0)。
-                # 同步空串 Speak 会阻塞到引擎加载完成, 之后异步 Speak 才可靠。
-                voice.Speak("", 0)
                 self._voice = voice
             return self._voice
 
@@ -97,13 +92,7 @@ class TTSEngine:
         # 3 = 异步 + 先清空队列: 一条调用同时完成"打断上一条"和"播这一条",
         # 避免连点时把前面几个词排成队列逐个念完。
         voice.Speak(text, _SVSF_ASYNC | _SVSF_PURGE)
-        # 超时兜底: RunningState 正常只有 1(播完)/2(正在播), 但引擎未就绪时可能
-        # 卡在 0 永不推进, 不设上限会让线程永久空转、_speaking 恒为 True。
-        deadline = time.time() + _SPEAK_TIMEOUT
         while self._is_current(seq) and voice.Status.RunningState != _SRSE_DONE:
-            if time.time() >= deadline:
-                logger.debug("朗读超时放弃: %r", text)
-                break
             time.sleep(0.1)
 
     def stop(self):
