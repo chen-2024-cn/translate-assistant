@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 _HOTKEY_ID = 0x5411
 _VOCABULARY_HOTKEY_ID = 0x5412
+_SPEAK_HOTKEY_ID = 0x5413
 _MODIFIERS = win32con.MOD_ALT | 0x4000  # MOD_NOREPEAT
 _VIRTUAL_KEY = ord("1")
 
@@ -50,12 +51,14 @@ class _HotkeyEventFilter(QAbstractNativeEventFilter):
 class GlobalHotkey(QObject):
     activated = pyqtSignal()
 
-    def __init__(self, app, virtual_key=_VIRTUAL_KEY, hotkey_id=_HOTKEY_ID):
+    def __init__(self, app, virtual_key=_VIRTUAL_KEY, hotkey_id=_HOTKEY_ID, label=None):
         super().__init__(app)
         self._app = app
         self.virtual_key = virtual_key
         self.hotkey_id = hotkey_id
-        self.label = f"Alt+{chr(virtual_key)}"
+        # VK_RETURN=13, chr(13) 是回车符, 日志里会断行, 所以允许显式给标签
+        self.label = label or f"Alt+{chr(virtual_key)}"
+        self._quit_hooked = False
         self._filter = _HotkeyEventFilter(self)
         self.registered = False
         self.error = ""
@@ -70,7 +73,10 @@ class GlobalHotkey(QObject):
             return False
         self.registered = True
         self._app.installNativeEventFilter(self._filter)
-        self._app.aboutToQuit.connect(self.stop)
+        if not self._quit_hooked:
+            # 弹窗朗读键每次显示/隐藏都会 start/stop; 只连一次, 免得连接数随弹窗次数增长
+            self._app.aboutToQuit.connect(self.stop)
+            self._quit_hooked = True
         self.error = ""
         return True
 

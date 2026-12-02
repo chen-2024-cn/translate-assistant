@@ -8,9 +8,11 @@ from pathlib import Path
 import threading
 
 from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QTextEdit, QPushButton, QSplitter, QMessageBox, QCheckBox, QFileDialog,
+    QShortcut,
 )
 
 from vocabulary_entry import english_word, display_entry
@@ -19,6 +21,25 @@ from translator.example_sentence import lookup_example
 from tts_engine import TTSEngine
 
 import win32gui
+
+
+# Return 是主键盘回车, Enter 是小键盘回车; 两个都要, 否则笔记本外接小键盘的人按了没反应
+SPEAK_KEYS = ("Alt+Return", "Alt+Enter")
+
+
+def add_speak_shortcuts(window, slot):
+    """给窗口挂 Alt+Enter 朗读。WindowShortcut: 窗口内任何控件有焦点都生效(搜索框、列表)。
+
+    能用 QShortcut 是因为 Alt+Enter 在这些窗口里没有别的含义; 面板的 Enter/Ctrl+Enter
+    不能这么做(见 panel_ui 注释), 两者不矛盾。
+    """
+    shortcuts = []
+    for key in SPEAK_KEYS:
+        sc = QShortcut(QKeySequence(key), window)
+        sc.setContext(Qt.WindowShortcut)
+        sc.activated.connect(slot)
+        shortcuts.append(sc)
+    return shortcuts
 
 
 class VocabularySaveButton(QPushButton):
@@ -156,6 +177,7 @@ class VocabularyWindow(QWidget):
         self.example_ready.connect(self._on_example_ready)
         self.delete_btn.clicked.connect(self._delete)
         self.export_btn.clicked.connect(self._export)
+        self.speak_shortcuts = add_speak_shortcuts(self, self._speak_selected)
         self._store.changed.connect(self.refresh)
 
     def present(self):

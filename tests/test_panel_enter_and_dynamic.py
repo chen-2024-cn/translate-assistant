@@ -122,7 +122,10 @@ class EnterKeyTests(_TempStoreCase):
         self.assertEqual(self.calls, ["translate"])
 
     def test_no_ctrl_enter_shortcut_left(self):
-        self.assertEqual(self.panel.findChildren(QShortcut), [],
+        # 面板上唯一允许的快捷键是 Alt+Enter 朗读; Enter/Ctrl+Enter 一旦做成 QShortcut
+        # 就会抢走输入框的翻译/换行(见 panel_ui 注释)
+        keys = {sc.key().toString() for sc in self.panel.findChildren(QShortcut)}
+        self.assertEqual(keys, {"Alt+Return", "Alt+Enter"},
                          "面板级 Ctrl+Enter 快捷键必须移除, 否则与换行冲突")
 
     def test_labels_advertise_new_keys(self):

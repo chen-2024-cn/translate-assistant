@@ -16,10 +16,15 @@ from PyQt5.QtCore import Qt, QPoint, QTimer, QPropertyAnimation, QEasingCurve, Q
 import config
 from tts_engine import TTSEngine
 from vocabulary_store import VocabularyStore
+from vocabulary_entry import speakable_word
 from vocabulary_ui import VocabularySaveButton, VocabularyWindow
+
+import logging
 
 import win32api
 import win32con
+
+logger = logging.getLogger(__name__)
 
 
 STYLE = """
@@ -127,9 +132,15 @@ _H_CHROME = 44
 class TranslatePopup(QWidget):
     """翻译结果弹窗"""
 
-    def __init__(self, on_deactivate=None, vocabulary=None, on_open_vocabulary=None):
+    def __init__(self, on_deactivate=None, vocabulary=None, on_open_vocabulary=None,
+                 speak_hotkey=None):
         super().__init__(None)
         self.on_deactivate = on_deactivate
+        # Alt+Enter 全局热键(GlobalHotkey). 默认 None = 不注册: 测试和其他构造点不碰系统热键,
+        # 只有 main.py 传入真实对象。它只在弹窗可见期间注册, 见 _show_with_fade / hideEvent。
+        self._speak_hotkey = speak_hotkey
+        if speak_hotkey is not None:
+            speak_hotkey.activated.connect(self.speak_word)
         self._vocabulary = vocabulary if vocabulary is not None else VocabularyStore()
         self._vocabulary_window = None
         self._on_open_vocabulary = on_open_vocabulary
@@ -361,6 +372,7 @@ class TranslatePopup(QWidget):
         self._outside_click_timer.start()
         self.setWindowOpacity(0.0)
         self.show()
+        self._grab_speak_hotkey()
         self.raise_()
         self._fade_in()
 
@@ -384,6 +396,8 @@ class TranslatePopup(QWidget):
         self.translated_edit.setStyleSheet("")
         if hasattr(self, "_outside_click_timer"):
             self._outside_click_timer.stop()
+        if self._speak_hotkey is not None:
+            self._speak_hotkey.stop()   # 弹窗一消失就把 Alt+Enter 还给其他程序
         if self.on_deactivate:
             self.on_deactivate()
         super().hideEvent(event)
@@ -421,6 +435,22 @@ class TranslatePopup(QWidget):
         pyperclip.copy(self._translated_text)
         self.copy_btn.setText("✓ 已复制")
         QTimer.singleShot(1500, lambda: self.copy_btn.setText("复制译文"))
+
+    def _grab_speak_hotkey(self):
+        hotkey = self._speak_hotkey
+        if hotkey is not None and not hotkey.start():
+            # 被别的程序占用时只记日志: 弹窗还能用按钮朗读, 不值得每次划词都弹托盘气泡
+            logger.info("弹窗朗读快捷键不可用: %s", hotkey.error)
+
+    def speak_word(self):
+        """Alt+Enter: 念选中的英文单词; 选中中文时念译文里的英文单词; 都不是就不出声。"""
+        if not self.isVisible():
+            return
+        word = speakable_word(self._original_text, self._translated_text)
+        if not word:
+            self._show_save_feedback("Alt+Enter 只朗读英文单词")
+            return
+        TTSEngine().speak(word)
 
     def _on_speak_origin(self):
         """朗读原文"""

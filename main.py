@@ -29,6 +29,7 @@ from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import QObject, pyqtSignal, Qt
 
 import win32api
+import win32con
 import win32event
 import winerror
 
@@ -39,7 +40,7 @@ from selection_monitor import SelectionMonitor
 from popup_ui import TranslatePopup
 from tray_manager import TrayManager
 from vocabulary_store import VocabularyStore
-from global_hotkey import GlobalHotkey, _VOCABULARY_HOTKEY_ID
+from global_hotkey import GlobalHotkey, _VOCABULARY_HOTKEY_ID, _SPEAK_HOTKEY_ID
 from qt_runtime import configure_qt_runtime
 
 
@@ -66,7 +67,12 @@ class TranslateApp(QObject):
 
         # UI
         self.vocabulary = vocabulary if vocabulary is not None else VocabularyStore()
+        # Alt+Enter 朗读: 不在启动时注册, 由弹窗在可见期间自己 start/stop,
+        # 否则会全天候抢走其他程序的 Alt+Enter(资源管理器属性、Excel 单元格换行等)
+        self.speak_hotkey = GlobalHotkey(self.app, win32con.VK_RETURN, _SPEAK_HOTKEY_ID,
+                                         label="Alt+Enter")
         self.popup = TranslatePopup(on_deactivate=self._on_popup_hidden, vocabulary=self.vocabulary,
+                                    speak_hotkey=self.speak_hotkey,
                                     on_open_vocabulary=self._open_vocabulary)
 
         # 选择监听
@@ -164,6 +170,7 @@ class TranslateApp(QObject):
     def shutdown(self):
         self.hotkey.stop()
         self.vocabulary_hotkey.stop()
+        self.speak_hotkey.stop()
         self.monitor.stop()
         self._executor.shutdown(wait=False, cancel_futures=True)
         self.popup.hide()

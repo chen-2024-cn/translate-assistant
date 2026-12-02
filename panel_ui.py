@@ -19,9 +19,9 @@ from PyQt5.QtWidgets import (
 
 import config
 from tts_engine import TTSEngine
-from vocabulary_entry import english_word
+from vocabulary_entry import english_word, speakable_word
 from vocabulary_store import VocabularyStore
-from vocabulary_ui import VocabularySaveButton, VocabularyWindow
+from vocabulary_ui import VocabularySaveButton, VocabularyWindow, add_speak_shortcuts
 
 import logging
 
@@ -262,6 +262,7 @@ class TranslatePanel(QWidget):
         # 快捷键会把 Ctrl+Enter 抢走, 换行永远插不进去。回车语义统一由
         # _handle_enter_key() 在输入框的事件过滤器里判定。
         self.save_word_btn.feedback.connect(self.status.setText)
+        self.speak_shortcuts = add_speak_shortcuts(self, self._speak_word_hotkey)
         self._done.connect(self._on_done)
         self._failed.connect(self._on_failed)
 
@@ -510,7 +511,7 @@ class TranslatePanel(QWidget):
         if self._ime_composing:
             return False        # 输入法正在选词, 这次回车归它(否则会把半截拼音当正文翻译)
         if event.modifiers() & (Qt.AltModifier | Qt.MetaModifier):
-            return False        # Alt/Meta+回车不是我们的语义, 原样放给系统
+            return False        # Alt+回车由 QShortcut 朗读(到不了这里); Meta+回车原样放给系统
         if event.modifiers() & Qt.ShiftModifier:
             return False        # Shift+Enter 保留 QTextEdit 的软换行(段内换行)
         if event.modifiers() & Qt.ControlModifier:
@@ -675,6 +676,17 @@ class TranslatePanel(QWidget):
 
     def _speak_result(self):
         self._speak(self.result_edit.toPlainText(), self.speak_result_btn, "🔊 朗读译文")
+
+    def _speak_word_hotkey(self):
+        """Alt+Enter: 只念英文单词。原文是英文单词念原文, 否则念译文里的英文单词, 都不是就不出声。"""
+        if self._ime_composing:
+            return              # 输入法还在选词, 文本框里的不是最终内容
+        word = speakable_word(self.input_edit.toPlainText(), self.result_edit.toPlainText())
+        if not word:
+            self._dynamic_status = False
+            self.status.setText("Alt+Enter 只朗读英文单词, 当前内容不是单个英文单词")
+            return
+        TTSEngine().speak(word)
 
     def _stop_speak(self):
         TTSEngine().stop()

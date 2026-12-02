@@ -11,6 +11,21 @@ def english_word(text: str) -> str:
     return word if len(word) <= 60 and _ENGLISH_WORD.fullmatch(word) else ""
 
 
+def speakable_word(source: str, translation: str = "") -> str:
+    """Alt+Enter 朗读用: 返回要念的英文单词, 没有就返回空串(调用方据此不发声)。
+
+    规则只有两条, 都只认"单个英文单词", 中文和句子一律不念:
+    1. 原文本身是英文单词 → 念原文(英译中的常见情况)。
+    2. 原文不是(例如中文"时间") → 取译文第一个义项, 它是英文单词才念(中译英)。
+    第 2 条只用于译文: 原文 "hello, world" 是短语, 不能被截成 hello 念出来。
+    """
+    word = english_word(source)
+    if word:
+        return word
+    first = re.split(r"[;；,，\n]", (translation or "").strip(), maxsplit=1)[0]
+    return english_word(first)
+
+
 def display_entry(entry: dict) -> dict:
     """英文条目显示中文释义;旧中文条目从已有译词取词头,不猜造/联网翻译。"""
     word = english_word(entry["word"])
