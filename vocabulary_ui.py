@@ -3,15 +3,18 @@
 例外是例句: 打开词条详情时按需向有道词典取一条例句并落库, 每个词最多一次,
 取到之后离线可读。取不到就显示"未找到例句", 不影响单词朗读与删除。
 """
+from datetime import date
+from pathlib import Path
 import threading
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QTextEdit, QPushButton, QSplitter, QMessageBox, QCheckBox,
+    QListWidgetItem, QTextEdit, QPushButton, QSplitter, QMessageBox, QCheckBox, QFileDialog,
 )
 
 from vocabulary_entry import english_word, display_entry
+from vocabulary_export import export_vocabulary
 from translator.example_sentence import lookup_example
 from tts_engine import TTSEngine
 
@@ -63,9 +66,11 @@ class VocabularyWindow(QWidget):
     # 例句是工作线程取回来的: 用信号回主线程, 保证 set_example / setPlainText 都发生在 GUI 线程
     example_ready = pyqtSignal(str, object)
 
-    def __init__(self, store, fetcher=None):
+    def __init__(self, store, fetcher=None, ask_save_path=None):
         super().__init__(None)
         self._store = store
+        # 选保存路径的函数可注入: 测试里返回固定路径, 不弹真实对话框(会阻塞 offscreen 测试)
+        self._ask_save_path = ask_save_path or self._dialog_save_path
         # 取例句的函数可注入, 测试里换成假函数就不会真的联网
         self._fetcher = fetcher or (lambda word: lookup_example(word))
         self._pending = set()  # 正在取例句的 word_key
@@ -133,6 +138,9 @@ class VocabularyWindow(QWidget):
         self.speak_btn = QPushButton("🔊 朗读选中词")
         self.speak_btn.setEnabled(False)
         bottom.addWidget(self.speak_btn)
+        self.export_btn = QPushButton("导出词库")
+        self.export_btn.setToolTip("把全部词条导出为 CSV(Excel 可打开)或 TXT, 不受搜索框过滤影响")
+        bottom.addWidget(self.export_btn)
         self.delete_btn = QPushButton("删除选中词条")
         self.delete_btn.setEnabled(False)
         bottom.addWidget(self.delete_btn)
@@ -147,6 +155,7 @@ class VocabularyWindow(QWidget):
         self.speak_example_btn.clicked.connect(self._speak_example)
         self.example_ready.connect(self._on_example_ready)
         self.delete_btn.clicked.connect(self._delete)
+        self.export_btn.clicked.connect(self._export)
         self._store.changed.connect(self.refresh)
 
     def present(self):
@@ -340,3 +349,24 @@ class VocabularyWindow(QWidget):
             self._store.remove(entry["word_key"])
         except RuntimeError as e:
             self.status.setText(str(e))
+
+
+    def _dialog_save_path(self) -> str:
+        default = Path.home() / "Desktop" / f"我的词库-{date.today():%Y%m%d}.csv"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出词库", str(default), "CSV 表格 (*.csv);;纯文本 (*.txt)")
+        return path
+
+    def _export(self):
+        path = self._ask_save_path()
+        if not path:
+            return  # 用户取消: 不提示、不写文件
+        try:
+            count = export_vocabulary(self._store, path)
+        except (RuntimeError, OSError) as e:
+            # 最常见: 目标 CSV 正被 Excel 打开, Windows 拒绝覆盖(PermissionError)
+            self.status.setText(f"导出失败: {e}")
+            return
+        # 状态栏只放文件名: 完整路径会被右侧按钮挤得在盘符处折行; 全路径放 tooltip
+        self.status.setText(f"已导出 {count} 个词条 → {Path(path).name}")
+        self.status.setToolTip(str(path))
