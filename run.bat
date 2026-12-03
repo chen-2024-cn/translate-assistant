@@ -96,14 +96,14 @@ if errorlevel 1 (
 
 echo [2/5] 建虚拟环境并安装 requirements.txt
 set "ALT_ENV="
-call scripts\venv_setup.bat "%~dp0.venv" "%~dp0requirements.txt" "" "PyQt5.QtWidgets, pyperclip, deep_translator, requests, win32api"
+call scripts\venv_setup.bat "%~dp0.venv" "%~dp0requirements.txt" "" "PyQt5.QtWidgets, pyperclip, deep_translator, requests, win32api, openpyxl"
 rem 单行 if + 块外使用: 同一括号块里 set 后立刻用 %var% 拿到的是解析时的旧值。
 if errorlevel 2 set "ALT_ENV=%TEMP%\TranslateAssistant\venv"
 if defined ALT_ENV (
     echo [WARN] 该项目目录内写文件被安全软件拦截, 典型表现是 PyQt5 的
     echo        d3dcompiler_47.dll 报 Permission denied。这与依赖版本无关。
     echo        改用 %ALT_ENV% 重试
-    call scripts\venv_setup.bat "%ALT_ENV%" "%~dp0requirements.txt" "" "PyQt5.QtWidgets, pyperclip, deep_translator, requests, win32api"
+    call scripts\venv_setup.bat "%ALT_ENV%" "%~dp0requirements.txt" "" "PyQt5.QtWidgets, pyperclip, deep_translator, requests, win32api, openpyxl"
 )
 if errorlevel 1 goto setup_failed
 set "VENV_PY=%TA_VENV_PY%"

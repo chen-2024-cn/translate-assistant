@@ -19,7 +19,7 @@ if defined TA_BUILD_ENV (
     set "BUILD_ENV=%~dp0.venv-build"
 )
 set "BUILD_REQ=%~dp0requirements-build.lock.txt"
-set "BUILD_IMPORTS=PyInstaller, PyQt5, requests, win32api, deep_translator"
+set "BUILD_IMPORTS=PyInstaller, PyQt5, requests, win32api, deep_translator, openpyxl"
 
 echo [1/4] 准备构建环境并安装 requirements-build.lock.txt
 set "ALT_ENV="

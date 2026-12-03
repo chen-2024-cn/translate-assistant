@@ -352,6 +352,15 @@ class TestWindow(FormatCase):
         window.export_btn.click()
         self.assertIn("<!DOCTYPE html>", out.read_text(encoding="utf-8"))
 
+    def test_missing_openpyxl_is_reported_not_raised(self):
+        self.store.add("time", "n. 时间")
+        out = self.dir / "book.xlsx"
+        window = VocabularyWindow(self.store, fetcher=no_fetch, ask_save_path=lambda: str(out))
+        with mock.patch.dict("sys.modules", {"openpyxl": None}):    # None 让 import 抛 ImportError
+            window.export_btn.click()
+        self.assertIn("缺少 openpyxl", window.status.text())
+        self.assertFalse(out.exists())
+
     def test_suffix_follows_chosen_filter_when_missing(self):
         md_filter = next(f for f in file_filter().split(";;") if "*.md" in f)
         self.assertEqual(with_format_suffix("C:/x/book", md_filter), "C:/x/book.md")

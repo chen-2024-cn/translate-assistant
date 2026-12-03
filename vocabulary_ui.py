@@ -410,6 +410,10 @@ class VocabularyWindow(QWidget):
             return  # 用户取消: 不提示、不写文件
         try:
             count = export_vocabulary(self._store, path)
+        except ImportError:
+            # 源码环境没重装依赖时导出 Excel 会缺 openpyxl; 不捕获的话按钮点了毫无反应
+            self.status.setText("导出失败: 缺少 openpyxl, 请重新运行 run.bat 安装依赖, 或改选 CSV")
+            return
         except (RuntimeError, OSError) as e:
             # 最常见: 目标 CSV 正被 Excel 打开, Windows 拒绝覆盖(PermissionError)
             self.status.setText(f"导出失败: {e}")
