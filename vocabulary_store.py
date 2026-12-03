@@ -167,6 +167,70 @@ class VocabularyStore(QObject):
                 row["example_translation"] = translation
         return updated
 
+    def merge_entries(self, items) -> dict:
+        """导入用: 把一批已校验的词条并进词库, 规则是「保留本地、只补空字段」。
+
+        - 本地没有的 word_key → 新增(保留文件里的收藏时间)。
+        - 本地已有 → 释义不动, 只把本地为空的 example / example_translation / engine 补上。
+        - 旧版中文词条按展示词头再匹配一次: CSV 里的 harvest 就是本地的「收获」, 不重复新增。
+        - 同一批里重复出现的词只取第一次, 其余计入 duplicates。
+
+        整批在一个事务里: 中途出错全部回滚, 不会导入一半。
+        完成后丢掉缓存并 emit changed 一次, 而不是每条一次(几百条导入不该刷几百次界面)。
+        """
+        from vocabulary_entry import display_entry   # 只在导入时用, 避免启动多一次导入
+        added = filled = unchanged = duplicates = 0
+        seen = set()
+        with self._connection() as db:
+            local = {row["word_key"]: dict(row) for row in db.execute(
+                "SELECT word_key, word, meaning, engine, created_at, example, example_translation "
+                "FROM vocabulary")}
+            alias = {}
+            for key, row in local.items():
+                shown = display_entry(row)
+                if shown["legacy"] and shown["display_word"]:
+                    alias.setdefault(shown["display_word"].casefold(), key)
+            for item in items:
+                key = item["word_key"]
+                if key not in local and key in alias:
+                    key = alias[key]
+                if key in seen:
+                    duplicates += 1
+                    continue
+                seen.add(key)
+                row = local.get(key)
+                if row is None:
+                    db.execute(
+                        "INSERT INTO vocabulary (word_key, word, meaning, engine, created_at, "
+                        "example, example_translation) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (key, item["word"], item["meaning"], item["engine"], item["created_at"],
+                         item["example"], item["example_translation"]))
+                    added += 1
+                    continue
+                patch = {}
+                if not (row["engine"] or "").strip() and item["engine"]:
+                    patch["engine"] = item["engine"]
+                # 例句和译文成对补: 本地没例句才整对拿文件的; 本地有例句缺译文时,
+                # 只有文件里是同一句例句才补译文, 否则会把 A 句的译文配到 B 句上。
+                if not (row["example"] or "").strip():
+                    if item["example"]:
+                        patch["example"] = item["example"]
+                        patch["example_translation"] = item["example_translation"]
+                elif (not (row["example_translation"] or "").strip() and item["example_translation"]
+                      and row["example"].strip() == item["example"]):
+                    patch["example_translation"] = item["example_translation"]
+                if patch:
+                    assignments = ", ".join(f"{field} = ?" for field in patch)   # 字段名来自上面的固定元组
+                    db.execute(f"UPDATE vocabulary SET {assignments} WHERE word_key = ?",
+                               (*patch.values(), key))
+                    filled += 1
+                else:
+                    unchanged += 1
+        if added or filled:
+            self._cache = None
+            self.changed.emit()
+        return {"added": added, "filled": filled, "unchanged": unchanged, "duplicates": duplicates}
+
     def remove(self, word_key: str) -> bool:
         with self._connection() as db:
             removed = db.execute("DELETE FROM vocabulary WHERE word_key = ?", (word_key,)).rowcount == 1

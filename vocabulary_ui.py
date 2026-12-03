@@ -16,7 +16,8 @@ from PyQt5.QtWidgets import (
 )
 
 from vocabulary_entry import english_word, display_entry
-from vocabulary_export import export_vocabulary
+from vocabulary_export import FORMATS, export_vocabulary, file_filter
+from vocabulary_import import ImportFormatError, import_file_filter, import_vocabulary
 from translator.example_sentence import lookup_example
 from tts_engine import TTSEngine
 
@@ -83,15 +84,29 @@ class VocabularySaveButton(QPushButton):
             self.feedback.emit(f"保存失败: {e}")
 
 
+def with_format_suffix(path: str, chosen_filter: str) -> str:
+    """用户在「保存类型」里选了格式却把后缀删了(或改成别的)时, 按所选格式补后缀。
+
+    文件名后缀已是支持的格式就以文件名为准: 用户手打 "a.md" 显然想要 Markdown。
+    """
+    if not path or Path(path).suffix.casefold() in FORMATS:
+        return path
+    for suffix in FORMATS:
+        if f"(*{suffix})" in (chosen_filter or ""):
+            return path + suffix
+    return path
+
+
 class VocabularyWindow(QWidget):
     # 例句是工作线程取回来的: 用信号回主线程, 保证 set_example / setPlainText 都发生在 GUI 线程
     example_ready = pyqtSignal(str, object)
 
-    def __init__(self, store, fetcher=None, ask_save_path=None):
+    def __init__(self, store, fetcher=None, ask_save_path=None, ask_open_path=None):
         super().__init__(None)
         self._store = store
         # 选保存路径的函数可注入: 测试里返回固定路径, 不弹真实对话框(会阻塞 offscreen 测试)
         self._ask_save_path = ask_save_path or self._dialog_save_path
+        self._ask_open_path = ask_open_path or self._dialog_open_path
         # 取例句的函数可注入, 测试里换成假函数就不会真的联网
         self._fetcher = fetcher or (lambda word: lookup_example(word))
         self._pending = set()  # 正在取例句的 word_key
@@ -160,8 +175,13 @@ class VocabularyWindow(QWidget):
         self.speak_btn.setEnabled(False)
         bottom.addWidget(self.speak_btn)
         self.export_btn = QPushButton("导出词库")
-        self.export_btn.setToolTip("把全部词条导出为 CSV(Excel 可打开)或 TXT, 不受搜索框过滤影响")
+        self.export_btn.setToolTip("把全部词条导出为 Excel / CSV / Markdown / 网页 / Anki / JSON / TXT,\n"
+                                   "在保存对话框的「保存类型」里选格式; 不受搜索框过滤影响")
         bottom.addWidget(self.export_btn)
+        self.import_btn = QPushButton("导入词库")
+        self.import_btn.setToolTip("导入本程序导出的 JSON 或 CSV。已有的词保留本地释义,\n"
+                                   "只补上本地为空的例句; 不会删除任何词条")
+        bottom.addWidget(self.import_btn)
         self.delete_btn = QPushButton("删除选中词条")
         self.delete_btn.setEnabled(False)
         bottom.addWidget(self.delete_btn)
@@ -177,6 +197,7 @@ class VocabularyWindow(QWidget):
         self.example_ready.connect(self._on_example_ready)
         self.delete_btn.clicked.connect(self._delete)
         self.export_btn.clicked.connect(self._export)
+        self.import_btn.clicked.connect(self._import)
         self.speak_shortcuts = add_speak_shortcuts(self, self._speak_selected)
         self._store.changed.connect(self.refresh)
 
@@ -374,9 +395,13 @@ class VocabularyWindow(QWidget):
 
 
     def _dialog_save_path(self) -> str:
-        default = Path.home() / "Desktop" / f"我的词库-{date.today():%Y%m%d}.csv"
-        path, _ = QFileDialog.getSaveFileName(
-            self, "导出词库", str(default), "CSV 表格 (*.csv);;纯文本 (*.txt)")
+        default = Path.home() / "Desktop" / f"我的词库-{date.today():%Y%m%d}{next(iter(FORMATS))}"
+        path, chosen = QFileDialog.getSaveFileName(self, "导出词库", str(default), file_filter())
+        return with_format_suffix(path, chosen)
+
+    def _dialog_open_path(self) -> str:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入词库", str(Path.home() / "Desktop"), import_file_filter())
         return path
 
     def _export(self):
@@ -391,4 +416,22 @@ class VocabularyWindow(QWidget):
             return
         # 状态栏只放文件名: 完整路径会被右侧按钮挤得在盘符处折行; 全路径放 tooltip
         self.status.setText(f"已导出 {count} 个词条 → {Path(path).name}")
+        self.status.setToolTip(str(path))
+
+    def _import(self):
+        path = self._ask_open_path()
+        if not path:
+            return
+        try:
+            result = import_vocabulary(self._store, path)
+        except (ImportFormatError, RuntimeError, OSError) as e:
+            # 文件级错误发生在写库之前, 或在事务里整批回滚: 词库保持原样
+            self.status.setText(f"导入失败: {e}")
+            return
+        parts = [f"新增 {result['added']} 个", f"补充例句 {result['filled']} 个",
+                 f"已存在 {result['unchanged']} 个"]
+        if result["skipped"]:
+            parts.append(f"跳过 {result['skipped']} 行(重复或格式不对)")
+        # merge 触发的 refresh 已同步跑完, 这里再写状态栏, 不会被"共 N 个词条"盖掉
+        self.status.setText(f"已导入 {Path(path).name}: " + ", ".join(parts))
         self.status.setToolTip(str(path))

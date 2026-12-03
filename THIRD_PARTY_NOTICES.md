@@ -13,11 +13,13 @@ PyInstaller has a GPL license with a bootloader exception; using it does not by 
 | certifi | 2026.7.22 | MPL-2.0 | Runtime |
 | charset-normalizer | 3.4.9 | MIT | Runtime |
 | deep-translator | 1.11.4 | MIT | Runtime |
+| et_xmlfile | 2.0.0 | MIT | Runtime |
 | idna | 2.10 | BSD-like | Runtime |
 | packaging | 26.2 | Apache-2.0 OR BSD-2-Clause | Build only |
 | pefile | 2024.8.26 | MIT | Build only |
 | pyinstaller | 6.21.0 | GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones) | Build only |
 | pyinstaller-hooks-contrib | 2026.6 | See upstream license files | Build only |
+| openpyxl | 3.1.5 | MIT | Runtime |
 | pyperclip | 1.11.0 | BSD | Runtime |
 | PyQt5 | 5.15.11 | GPL v3 | Runtime |
 | PyQt5-Qt5 | 5.15.2 | LGPL v3 | Runtime |
