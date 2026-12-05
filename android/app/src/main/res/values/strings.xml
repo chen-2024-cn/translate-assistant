@@ -17,6 +17,9 @@
     <string name="saved">已在词库</string>
     <string name="saved_toast">%1$s 已加入词库</string>
     <string name="save_failed">保存失败: %1$s</string>
+    <string name="history_title">最近查询</string>
+    <string name="history_clear">清空</string>
+    <string name="history_cleared">已清空查询记录</string>
     <string name="tts_unavailable">手机没有可用的英文语音引擎, 可在 设置 → 无障碍 → 文字转语音 中安装</string>
 
     <string name="search_hint">搜索单词或释义</string>

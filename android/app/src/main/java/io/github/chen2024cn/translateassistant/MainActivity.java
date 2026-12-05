@@ -11,11 +11,13 @@ import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -54,6 +56,7 @@ import java.util.concurrent.Executors;
 import io.github.chen2024cn.translateassistant.data.AppDatabase;
 import io.github.chen2024cn.translateassistant.data.EnglishWord;
 import io.github.chen2024cn.translateassistant.data.ImportFormatException;
+import io.github.chen2024cn.translateassistant.data.QueryHistory;
 import io.github.chen2024cn.translateassistant.data.Timestamps;
 import io.github.chen2024cn.translateassistant.data.VocabularyDao;
 import io.github.chen2024cn.translateassistant.data.VocabularyEntry;
@@ -79,6 +82,10 @@ public class MainActivity extends AppCompatActivity {
     private WordPlayer player;
     private SharedPreferences prefs;
     private static final String PREF_ACCENT = "accent";
+    private static final String PREF_HISTORY = "history";
+    private List<QueryHistory.Item> history = Collections.emptyList();
+    private View historyGroup;
+    private LinearLayout historyList;
 
     // 翻译页
     private EditText input;
@@ -135,8 +142,10 @@ public class MainActivity extends AppCompatActivity {
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         // 发音用 3 秒超时的独立客户端: 拿不到就尽快退回系统语音
         player = new WordPlayer(new Pronunciation(new File(getCacheDir(), "voice"), new UrlHttpClient(3000)), speaker);
+        history = QueryHistory.fromJson(prefs.getString(PREF_HISTORY, ""));
         bindTranslatePage();
         bindVocabularyPage();
+        renderHistory();
 
         BottomNavigationView nav = findViewById(R.id.nav);
         nav.setOnItemSelectedListener(item -> {
@@ -195,6 +204,9 @@ public class MainActivity extends AppCompatActivity {
         engine = findViewById(R.id.engine);
         saveButton = findViewById(R.id.save);
         speakButton = findViewById(R.id.speak);
+        historyGroup = findViewById(R.id.history_group);
+        historyList = findViewById(R.id.history_list);
+        findViewById(R.id.history_clear).setOnClickListener(v -> clearHistory());
 
         translateButton.setOnClickListener(v -> translate());
         clearButton.setOnClickListener(v -> {
@@ -215,6 +227,9 @@ public class MainActivity extends AppCompatActivity {
             charCount.setText(n == 0 ? "" : getString(R.string.char_count, n));
             clearButton.setVisibility(n == 0 ? View.INVISIBLE : View.VISIBLE);
             translateButton.setEnabled(!s.toString().trim().isEmpty());
+            if (s.toString().trim().isEmpty()) {
+                resetResult();
+            }
         }));
         translateButton.setEnabled(false);
         speakButton.setOnClickListener(v -> speak(current == null ? "" : current.speakable()));
@@ -274,6 +289,8 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
                 show(done, inVocabulary);
+                // 只记成功的查询: 失败的(断网、没有可靠译文)点回去大概率还是失败
+                remember(done);
             });
         });
     }
@@ -281,6 +298,7 @@ public class MainActivity extends AppCompatActivity {
     private void show(TranslationResult r, boolean inVocabulary) {
         current = r;
         result.setVisibility(View.VISIBLE);
+        historyGroup.setVisibility(View.GONE);
         if (r.isWord) {
             headword.setText(r.headword);
             headword.setTextSize(32);
@@ -305,6 +323,74 @@ public class MainActivity extends AppCompatActivity {
         boolean savable = r.isWord && !EnglishWord.of(r.headword).isEmpty();
         saveButton.setVisibility(savable ? View.VISIBLE : View.GONE);
         markSaved(inVocabulary);
+    }
+
+    /**
+     * 输入框清空 = 开始新的查询: 收起上一次的结果, 露出最近查询。
+     * 同时作废还在路上的请求(票号 +1), 否则它回来后会把刚清掉的结果又显示出来。
+     */
+    private void resetResult() {
+        translateTicket++;
+        current = null;
+        progress.setVisibility(View.GONE);
+        error.setVisibility(View.GONE);
+        result.setVisibility(View.GONE);
+        renderHistory();
+    }
+
+    // ───────────────────────── 最近查询 ─────────────────────────
+
+    private void remember(TranslationResult r) {
+        history = QueryHistory.add(history, r.source, r.meaning);
+        saveHistory();
+    }
+
+    private void saveHistory() {
+        // apply 是异步落盘, 不卡主线程; 20 条记录只有几 KB
+        prefs.edit().putString(PREF_HISTORY, QueryHistory.toJson(history)).apply();
+    }
+
+    /** 只在没有显示结果时出现; 最多 20 行, 直接 inflate 进 LinearLayout, 不需要 RecyclerView。 */
+    private void renderHistory() {
+        historyList.removeAllViews();
+        boolean visible = !history.isEmpty() && result.getVisibility() != View.VISIBLE;
+        historyGroup.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible) {
+            return;
+        }
+        LayoutInflater inflater = getLayoutInflater();
+        for (QueryHistory.Item item : history) {
+            View row = inflater.inflate(R.layout.item_history, historyList, false);
+            ((TextView) row.findViewById(R.id.history_query)).setText(item.query);
+            TextView gloss = row.findViewById(R.id.history_gloss);
+            gloss.setText(item.gloss);
+            gloss.setVisibility(item.gloss.isEmpty() ? View.GONE : View.VISIBLE);
+            row.setOnClickListener(v -> {
+                input.setText(item.query);
+                input.setSelection(input.length());
+                translate();
+            });
+            historyList.addView(row);
+        }
+    }
+
+    /** 和删除词条一样: 不弹确认框, 给撤销。 */
+    private void clearHistory() {
+        List<QueryHistory.Item> before = history;
+        history = Collections.emptyList();
+        saveHistory();
+        renderHistory();
+        Snackbar bar = Snackbar.make(findViewById(R.id.root), R.string.history_cleared, Snackbar.LENGTH_LONG)
+                .setAction(R.string.undo, v -> {
+                    history = before;
+                    saveHistory();
+                    renderHistory();
+                });
+        View nav = findViewById(R.id.nav);
+        if (nav.getVisibility() == View.VISIBLE) {
+            bar.setAnchorView(nav);
+        }
+        bar.show();
     }
 
     private void markSaved(boolean saved) {
