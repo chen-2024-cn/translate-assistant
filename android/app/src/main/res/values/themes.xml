@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TranslateAssistant" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/ink</item>
+        <item name="colorOnPrimary">@color/on_ink</item>
+        <item name="colorPrimaryContainer">@color/ink_container</item>
+        <item name="colorOnPrimaryContainer">@color/on_ink_container</item>
+        <item name="colorSecondary">@color/gold</item>
+        <item name="colorOnSecondary">@color/on_ink</item>
+        <item name="colorSecondaryContainer">@color/ink_container</item>
+        <item name="colorOnSecondaryContainer">@color/on_ink_container</item>
+        <item name="colorTertiary">@color/gold</item>
+        <item name="android:colorBackground">@color/paper</item>
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="colorSurface">@color/paper</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorSurfaceContainerLowest">@color/paper</item>
+        <item name="colorSurfaceContainerLow">@color/paper</item>
+        <item name="colorSurfaceContainer">@color/paper</item>
+        <item name="colorSurfaceContainerHigh">@color/card</item>
+        <item name="colorSurfaceContainerHighest">@color/card</item>
+        <item name="colorOutline">@color/text_secondary</item>
+        <item name="colorOutlineVariant">@color/hairline</item>
+        <item name="colorError">@color/danger</item>
+    </style>
+
+    <style name="Text.Title" parent="TextAppearance.Material3.HeadlineMedium">
+        <item name="android:fontFamily">serif</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+
+    <style name="Text.Caption" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+
+    <style name="Text.Label" parent="TextAppearance.Material3.LabelMedium">
+        <item name="android:textColor">@color/gold</item>
+        <item name="android:letterSpacing">0.12</item>
+    </style>
+</resources>

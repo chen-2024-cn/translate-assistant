@@ -1,0 +1,207 @@
+{
+  "_comment": "桌面端(Python)与 Android 端(Java)共用的导入用例。两端各自把 local 写进空库, 导入 file, 结果必须等于 expected。改合并规则时先改这里, 两端测试会一起变红。",
+  "local": [
+    {
+      "word_key": "time",
+      "word": "time",
+      "meaning": "n. 时间",
+      "engine": "",
+      "created_at": "2026-01-01T08:00:00",
+      "example": "",
+      "example_translation": ""
+    },
+    {
+      "word_key": "apple",
+      "word": "apple",
+      "meaning": "n. 苹果",
+      "engine": "有道",
+      "created_at": "2026-01-02T08:00:00",
+      "example": "An apple a day.",
+      "example_translation": ""
+    },
+    {
+      "word_key": "book",
+      "word": "book",
+      "meaning": "n. 书",
+      "engine": "有道",
+      "created_at": "2026-01-03T08:00:00",
+      "example": "A good book.",
+      "example_translation": ""
+    },
+    {
+      "word_key": "收获",
+      "word": "收获",
+      "meaning": "harvest; gain",
+      "engine": "",
+      "created_at": "2026-01-04T08:00:00",
+      "example": "",
+      "example_translation": ""
+    }
+  ],
+  "file": {
+    "format": "translate-assistant.vocabulary",
+    "version": 1,
+    "app": "TranslateAssistant",
+    "exported_at": "2026-12-03T10:00:00+08:00",
+    "count": 11,
+    "entries": [
+      {
+        "id": "time",
+        "word": "Time",
+        "meaning": "n. 时间; 次（文件里的新释义，不应覆盖本地）",
+        "example": "Time flies.",
+        "example_translation": "光阴似箭。",
+        "engine": "百度翻译",
+        "created_at": "2026-12-01T09:00:00",
+        "updated_at": "2026-12-01T09:00:00"
+      },
+      {
+        "id": "apple",
+        "word": "apple",
+        "meaning": "n. 苹果",
+        "example": "An apple a day.",
+        "example_translation": "一天一苹果。",
+        "engine": "有道",
+        "created_at": "2026-12-01T09:00:00",
+        "updated_at": "2026-12-01T09:00:00"
+      },
+      {
+        "id": "book",
+        "word": "book",
+        "meaning": "n. 书",
+        "example": "Another book.",
+        "example_translation": "另一本书。",
+        "engine": "有道",
+        "created_at": "2026-12-01T09:00:00",
+        "updated_at": "2026-12-01T09:00:00"
+      },
+      {
+        "id": "harvest",
+        "word": "harvest",
+        "meaning": "n. 收获",
+        "example": "A rich harvest.",
+        "example_translation": "大丰收。",
+        "engine": "百度翻译",
+        "created_at": "2026-12-01T09:00:00",
+        "updated_at": "2026-12-01T09:00:00"
+      },
+      {
+        "id": "well-known",
+        "word": "well-known",
+        "meaning": "adj. 著名的",
+        "example": "",
+        "example_translation": "",
+        "engine": "百度翻译",
+        "created_at": "2026-12-02T09:00:00",
+        "updated_at": "2026-12-02T09:00:00"
+      },
+      {
+        "id": "苹果",
+        "word": "苹果",
+        "meaning": "apple",
+        "example": "",
+        "example_translation": "",
+        "engine": "",
+        "created_at": "2025-06-01T09:00:00",
+        "updated_at": "2025-06-01T09:00:00"
+      },
+      {
+        "id": "quote",
+        "word": "“quote,”",
+        "meaning": "n. 引用",
+        "created_at": "2026-12-02T10:00:00"
+      },
+      {
+        "id": "time",
+        "word": "TIME",
+        "meaning": "重复出现的词只取第一次",
+        "created_at": "2026-12-02T11:00:00"
+      },
+      {
+        "id": "bad1",
+        "word": "empty",
+        "meaning": "   ",
+        "created_at": "2026-12-02T12:00:00"
+      },
+      {
+        "id": "bad2",
+        "word": 123,
+        "meaning": "n. 数字",
+        "created_at": "2026-12-02T12:00:00"
+      },
+      "不是对象的词条"
+    ]
+  },
+  "expected": {
+    "added": 3,
+    "filled": 3,
+    "unchanged": 1,
+    "duplicates": 1,
+    "skipped": 3,
+    "rows": [
+      {
+        "word_key": "apple",
+        "word": "apple",
+        "meaning": "n. 苹果",
+        "engine": "有道",
+        "created_at": "2026-01-02T08:00:00",
+        "example": "An apple a day.",
+        "example_translation": "一天一苹果。"
+      },
+      {
+        "word_key": "book",
+        "word": "book",
+        "meaning": "n. 书",
+        "engine": "有道",
+        "created_at": "2026-01-03T08:00:00",
+        "example": "A good book.",
+        "example_translation": ""
+      },
+      {
+        "word_key": "quote",
+        "word": "quote",
+        "meaning": "n. 引用",
+        "engine": "",
+        "created_at": "2026-12-02T10:00:00",
+        "example": "",
+        "example_translation": ""
+      },
+      {
+        "word_key": "time",
+        "word": "time",
+        "meaning": "n. 时间",
+        "engine": "百度翻译",
+        "created_at": "2026-01-01T08:00:00",
+        "example": "Time flies.",
+        "example_translation": "光阴似箭。"
+      },
+      {
+        "word_key": "well-known",
+        "word": "well-known",
+        "meaning": "adj. 著名的",
+        "engine": "百度翻译",
+        "created_at": "2026-12-02T09:00:00",
+        "example": "",
+        "example_translation": ""
+      },
+      {
+        "word_key": "收获",
+        "word": "收获",
+        "meaning": "harvest; gain",
+        "engine": "百度翻译",
+        "created_at": "2026-01-04T08:00:00",
+        "example": "A rich harvest.",
+        "example_translation": "大丰收。"
+      },
+      {
+        "word_key": "苹果",
+        "word": "苹果",
+        "meaning": "apple",
+        "engine": "",
+        "created_at": "2025-06-01T09:00:00",
+        "example": "",
+        "example_translation": ""
+      }
+    ]
+  }
+}

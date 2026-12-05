@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">翻译助手</string>
+    <string name="tab_translate">翻译</string>
+    <string name="tab_vocabulary">词库</string>
+    <string name="translate_subtitle">英汉互译 · 单词释义 · 例句</string>
+    <string name="input_hint">输入英文单词、中文词语或句子</string>
+    <string name="translate">翻译</string>
+    <string name="clear">清空</string>
+    <string name="char_count">%1$d / 2000</string>
+    <string name="speak">朗读</string>
+    <string name="accent_uk">英</string>
+    <string name="accent_us">美</string>
+    <string name="example_label">例句</string>
+    <string name="engine">来源 · %1$s</string>
+    <string name="save">加入词库</string>
+    <string name="saved">已在词库</string>
+    <string name="saved_toast">%1$s 已加入词库</string>
+    <string name="save_failed">保存失败: %1$s</string>
+    <string name="tts_unavailable">手机没有可用的英文语音引擎, 可在 设置 → 无障碍 → 文字转语音 中安装</string>
+
+    <string name="search_hint">搜索单词或释义</string>
+    <string name="more">导入导出</string>
+    <string name="action_import">从 JSON 导入</string>
+    <string name="action_export">导出为 JSON</string>
+    <string name="count_all">%1$d 个单词</string>
+    <string name="count_found">找到 %1$d 个 · 共 %2$d 个</string>
+    <string name="empty_title">词库还是空的</string>
+    <string name="empty_hint">翻译单词后点「加入词库」, 或从右上角导入电脑端导出的 JSON</string>
+    <string name="no_match_title">没有找到</string>
+    <string name="no_match_hint">换个关键词试试</string>
+    <string name="saved_on">收藏于 %1$s</string>
+    <string name="delete">从词库删除</string>
+    <string name="deleted">已删除 %1$s</string>
+    <string name="undo">撤销</string>
+
+    <string name="importing">正在导入…</string>
+    <string name="import_done">导入完成: 新增 %1$d 个, 补全 %2$d 个, 已存在 %3$d 个, 跳过 %4$d 行</string>
+    <string name="import_failed">导入失败: %1$s</string>
+    <string name="export_empty">词库是空的, 没有可导出的单词</string>
+    <string name="export_done">已导出 %1$d 个单词</string>
+    <string name="export_failed">导出失败: %1$s</string>
+</resources>

@@ -1,0 +1,51 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "io.github.chen2024cn.translateassistant"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "io.github.chen2024cn.translateassistant"
+        minSdk 26          // Android 8.0; 测试机型号确认后再定
+        targetSdk 36
+        versionCode 4
+        versionName "0.3.1"
+
+        javaCompileOptions {
+            annotationProcessorOptions {
+                // 导出表结构 JSON: 以后改表时 Room 拿它生成和校验迁移
+                arguments += ["room.schemaLocation": "$projectDir/schemas".toString()]
+            }
+        }
+    }
+
+    testOptions {
+        unitTests.all {
+            // 共享用例在仓库根目录 tests/fixtures, 桌面端测试读的是同一个文件
+            systemProperty "fixtures.dir", rootProject.file("../tests/fixtures").absolutePath
+            // 导出样例写到这里, 再用桌面端 Python 导入核对两端格式兼容
+            systemProperty "export.sample.dir", layout.buildDirectory.dir("export-sample").get().asFile.absolutePath
+            // 默认不连真网络(CI 稳定); gradlew testDebugUnitTest -PliveNetwork 时才跑真实接口探测
+            systemProperty "live.network", project.hasProperty("liveNetwork") ? "true" : "false"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:1.7.1"
+    implementation "com.google.android.material:material:1.13.0"
+    implementation "androidx.recyclerview:recyclerview:1.4.0"
+    implementation "androidx.room:room-runtime:2.8.4"
+    annotationProcessor "androidx.room:room-compiler:2.8.4"
+
+    testImplementation "junit:junit:4.13.2"
+    // android.jar 里的 org.json 在 JVM 单元测试中只是抛异常的桩, 换成真实实现
+    testImplementation "org.json:json:20260814"
+}

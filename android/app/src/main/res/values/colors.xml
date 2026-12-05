@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 纸张白 + 墨蓝 + 一点暗金: 只用三种颜色, 层次靠字号和留白, 不靠色块 -->
+    <color name="paper">#FBFAF7</color>
+    <color name="card">#F2EFE9</color>
+    <color name="hairline">#E6E2DA</color>
+    <color name="text_primary">#1D1B18</color>
+    <color name="text_secondary">#77726A</color>
+    <color name="ink">#2B3A55</color>
+    <color name="on_ink">#FFFFFF</color>
+    <color name="ink_container">#E4E8F0</color>
+    <color name="on_ink_container">#1B2638</color>
+    <color name="gold">#A3824C</color>
+    <color name="danger">#B3261E</color>
+</resources>
